@@ -83,8 +83,9 @@ disc. The **Traffic waves** tab has:
 
 The map has a **3D** switch: the roads are drawn with their heights (stretched ×2)
 so slopes, bridges and roads on top of each other are easier to read; right-drag turns
-the view. The event list shows each event's level number and the levels that start at
-the same spot.
+the view. A red arrow marked **START** shows where the player's car starts and the way
+it faces; **Fit** frames a whole wave together with the start. The event list shows
+each event's level number and the levels that start at the same spot.
 
 **+ Add wave** appends an empty wave 5 s after the last one. **Export / Import waves
 JSON…** save or load the event's waves as a shareable file. Every change is checked
@@ -181,6 +182,41 @@ The editor enforces these; the JSON importer and the CLI apply the same checks.
   table; *Don't Look Down*, *Out Of Control* and *Highway to Hell* are too full
   for that. Removing vehicles frees space. `python scripts/waves.py list`
   shows the room left in every event.
+
+### Space in each level
+
+The traffic of a level is stored in its **event block**, one of the four resources
+the event descriptor points to inside the track file (`GAMEDATA.BGD`). The block has a
+fixed size (6 to 36 KB) and other data follows it, and the ISO keeps every file at
+its original size, so an edit can only reuse space the block already has: the bytes
+of the old waves and the zero padding at its end. In numbers:
+
+| What | Space |
+| --- | --- |
+| a vehicle | 32 bytes |
+| a lane of a wave | 12 bytes (the lane list of a wave is padded to 16) |
+| a new wave | 88 bytes for its table entry, plus its lanes and vehicles |
+| an added model | 24 bytes for every model of the event (the lists are copied) |
+| a new set of lane speeds | 6 bytes per lane, each array padded to 16 |
+
+Across the 100 events the free space goes from 48 bytes (*Don't Look Down*: one more
+vehicle) to 2,032 bytes (*Chilly Crash*: 63 more); the median is 1,208 bytes (about 37
+vehicles) and eleven levels have room for fewer than 10. The waves tab shows it under
+the summary: **Traffic space: used of total bytes**, with a bar that turns amber below
+10 vehicles of room and red when the level is full. An edit that does not fit is
+refused with the number of bytes it needs; removing vehicles or lanes elsewhere in the
+same level, or an added model, makes room.
+
+### Testing every level at once
+
+`python scripts/smoke_iso.py --game-root <extracted game> --iso <original.iso> --out
+<new.iso>` builds an ISO in which every Crash event gets two buses (two placed behind
+the longest queue of its first wave with a queue, or two that drive in 1 s and 3 s
+after that wave starts), through the same code as the editor. An event without a bus
+model gets `HEVYCAR20` when a model slot is free, otherwise two of its own heaviest
+vehicles; when the block has no room for two more records (*Don't Look Down*), the last
+two cars of a queue become buses. A Markdown report next to the ISO lists what changed
+in each level. `--dry-run` only plans and checks the edits.
 
 ### Practical tips
 

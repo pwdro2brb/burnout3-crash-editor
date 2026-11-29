@@ -93,23 +93,58 @@ class ModelAdditionTests(unittest.TestCase):
         self.assertIn("already loaded", ms.can_add(groups, "COMPCAR14"))
         self.assertIn("not a traffic model", ms.can_add(groups, "HEVYCAR28"))
         full = (tuple(ms.CANDIDATES[0][:6]),) + groups[1:]  # 6 cars + 4 others = 10, plus 2 trams
-        self.assertIn("at most 12", ms.can_add(full, "COMPCAR19", trams=("TSPCCAR1", "TSPCCAR2")))
+        self.assertIn("All 12 model slots", ms.can_add(full, "COMPCAR19", extra=("TSPCCAR1", "TSPCCAR2")))
+        self.assertIsNone(ms.can_add(full, "COMPCAR19", extra=("TSPCCAR1",)))
         with self.assertRaises(ValueError):
             ms.add_models(self.bgd, EVENT, ["COMPCAR14"])
         self.assertEqual(ms.group_of("HEVYCAR29"), 5)
 
-    def test_size_budget_uses_the_model_files(self):
+    def test_each_model_file_must_fit_a_slot(self):
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            for name in ("COMPCAR14", "COMPCAR12", "HEVYCAR33", "HEVYCAR20", "HEVYCAR22", "HEVYCAR27", "COMPCAR18"):
+            sizes = {"COMPCAR14": 100_000, "COMPCAR12": 200_000, "HEVYCAR33": 1, "HEVYCAR20": 1,
+                     "HEVYCAR22": 1, "HEVYCAR27": 1, "COMPCAR18": ms.MODEL_SLOT_BYTES, "COMPCAR17": 400_000}
+            for name, size in sizes.items():
                 target = ms.model_file(root, name)
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(bytes(400_000))
+                target.write_bytes(bytes(size))
             groups = read_groups(self.bgd, EVENT)
-            self.assertEqual(ms.budget(groups, root=root)["bytes"], 6 * 400_000)
-            self.assertIn("more than any original event", ms.can_add(groups, "COMPCAR18", root=root))
+            self.assertEqual(ms.budget(groups, root=root)["largest"], 200_000)
+            self.assertIsNone(ms.can_add(groups, "COMPCAR18", root=root))  # exactly one slot
+            self.assertIn("larger than a model slot", ms.can_add(groups, "COMPCAR17", root=root))
             self.assertIn("not found", ms.can_add(groups, "COMPCAR19", root=root))
+
+    def with_header_model(self, flag, offset, model="TSPCCAR3"):
+        data = bytearray(self.bgd)
+        data[EVENT + 0xB5] |= flag
+        struct.pack_into("<Q", data, EVENT + offset, encode_identifier(model))
+        return bytes(data)
+
+    def test_header_models_follow_the_flag_bits(self):
+        self.assertEqual(ms.header_models(self.bgd, EVENT), ())
+        for flag, offset in ms.HEADER_MODELS:
+            with self.subTest(flag=flag):
+                self.assertEqual(ms.header_models(self.with_header_model(flag, offset), EVENT), ("TSPCCAR3",))
+        # An ID without its flag bit is not loaded.
+        data = bytearray(self.bgd)
+        struct.pack_into("<Q", data, EVENT + 0x10, encode_identifier("TSPCCAR3"))
+        self.assertEqual(ms.header_models(bytes(data), EVENT), ())
+
+    def test_a_header_model_takes_a_slot_when_adding(self):
+        # Cool for Crash: 11 models in the lists + the tram of the header = 12 slots in use.
+        names = ["COMPCAR11", "COMPCAR13", "COMPCAR15", "COMPCAR16", "COMPCAR17", "COMPCAR19",
+                 "HEVYCAR11", "HEVYCAR12", "HEVYCAR13"]
+        base = ms.add_models(self.bgd, EVENT, names[:3])
+        self.assertEqual(sum(len(g) for g in read_groups(base, EVENT)), 9)
+        with_tram = self.with_header_model(0x04, 0x10)
+        with_tram = ms.add_models(with_tram, EVENT, names[:5])  # 6 + 5 = 11 lists + 1 header model
+        self.assertEqual(ms.extra_models(with_tram, EVENT), ("TSPCCAR3",))
+        with self.assertRaisesRegex(ValueError, "All 12 model slots"):
+            ms.add_models(with_tram, EVENT, ["HEVYCAR19"])
+        # Without the header model the same lists still have a free slot.
+        plain = ms.add_models(self.bgd, EVENT, names[:5])
+        self.assertEqual(sum(len(g) for g in read_groups(ms.add_models(plain, EVENT, ["HEVYCAR19"]), EVENT)), 12)
 
 
 class ModelSwapExportTests(WaveExportTests):

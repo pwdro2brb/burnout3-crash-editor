@@ -59,6 +59,50 @@ class EventPlacesTests(unittest.TestCase):
         found = ep.places(self.root, self.events, radius=600)
         self.assertEqual(set(found["1G0003USC2V1"]["shared_with"]), {"1G0001USC2V1", "1G0002USC2V1"})
 
+    def test_start_transform_gives_the_car_direction(self):
+        data = bytearray(track_file([(10, 2, 30)]))
+        struct.pack_into("<3f", data, 0x4000 + ep.START_FORWARD, 0.0, 0.0, -1.5)  # not unit length
+        position, forward = ep.start_transform(bytes(data), 0x800)
+        self.assertEqual(position, (10.0, 2.0, 30.0))
+        self.assertEqual(forward, (0.0, 0.0, -1.0))
+        with self.assertRaises(ValueError):  # a zero "at" vector is not a start
+            ep.start_transform(track_file([(10, 2, 30)]), 0x800)
+
+    def test_copying_a_start_grid_replaces_resource_0_only(self):
+        data = bytearray(track_file([(0, 0, 0), (500, 0, 0)]))
+        struct.pack_into("<2I", data, 0x4800 + 0x3E0, 0x400, 0x5A0)  # self-relative offsets
+        struct.pack_into("<3f", data, 0x4800 + ep.START_FORWARD, 1.0, 0.0, 0.0)
+        data = bytes(data)
+        copied = ep.copy_start_grid(data, 0x800, 0x1000)
+        self.assertEqual(copied[0x4000:0x4800], data[0x4800:0x5000])
+        self.assertEqual(copied[:0x4000] + copied[0x4800:], data[:0x4000] + data[0x4800:])
+        self.assertEqual(ep.start_transform(copied, 0x800), ((500.0, 0.0, 0.0), (1.0, 0.0, 0.0)))
+        bad = bytearray(data)
+        struct.pack_into("<I", bad, 0x800 + ep.RESOURCE_PAIRS, 0x400)
+        with self.assertRaisesRegex(ValueError, "different sizes"):
+            ep.copy_start_grid(bytes(bad), 0x800, 0x1000)
+
+    def test_moving_the_start_keeps_or_sets_the_heading(self):
+        import math
+        data = bytearray(track_file([(10, 2, 30)]))
+        struct.pack_into("<12f", data, 0x4000, 0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0)  # right, up, at
+        data = bytes(data)
+        moved = ep.move_start(data, 0x800, (40, 2, 30))
+        self.assertEqual(ep.start_transform(moved, 0x800), ((40.0, 2.0, 30.0), (-1.0, 0.0, 0.0)))
+        self.assertEqual(moved[0x4000:0x4030], data[0x4000:0x4030])
+        turned = ep.move_start(data, 0x800, (40, 2, 30), forward=(0, 0, 2))
+        rows = [struct.unpack_from("<3f", turned, 0x4000 + 0x10 * k) for k in range(3)]
+        self.assertEqual(rows[2], (0.0, 0.0, 1.0))
+        for a_row in rows:
+            self.assertAlmostEqual(math.sqrt(sum(v * v for v in a_row)), 1.0, places=6)
+        self.assertAlmostEqual(sum(x * y for x, y in zip(rows[0], rows[2])), 0.0, places=6)
+        right = [rows[1][1] * rows[2][2] - rows[1][2] * rows[2][1], rows[1][2] * rows[2][0] - rows[1][0] * rows[2][2],
+                 rows[1][0] * rows[2][1] - rows[1][1] * rows[2][0]]  # up x at
+        for got, want in zip(rows[0], right):
+            self.assertAlmostEqual(got, want, places=6)
+        with self.assertRaises(ValueError):
+            ep.move_start(data, 0x800, (0, 0, 0), forward=(0, 1, 0))
+
     def test_unreadable_tracks_are_left_out(self):
         missing = self.events + [event("1G0005ASC1V1", "AS_C1_V1", 100, 0x800)]
         found = ep.places(self.root, missing)

@@ -11,7 +11,7 @@ from resources.crash_events import (
     CrashEvent, CRASHBREAKER_OFFSET, STAGE_KEYS, STAGE_STRIDE, THRESHOLDS_OFFSET, bgd_path, stagehed_path,
 )
 from resources.native_traffic import read_groups, reorder_groups
-from resources.model_swap import add_models, replace_models, tram_models
+from resources.model_swap import add_models, replace_models
 from resources.traffic_waves import read_waves, write_waves
 
 
@@ -57,8 +57,7 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
         raise ValueError("The event's traffic waves changed on disk. Reopen the extracted folder.")
     edited_track = replace_models(track, event.event_offset, model_swaps or {})
     if model_additions:
-        trams = tram_models(read_waves(edited_track, event.event_offset))
-        edited_track = add_models(edited_track, event.event_offset, model_additions, trams=trams)
+        edited_track = add_models(edited_track, event.event_offset, model_additions)
     edited_track = reorder_groups(edited_track, event.event_offset, orders)
     if waves is not None:
         edited_track = write_waves(edited_track, event.event_offset, waves)

@@ -7,16 +7,17 @@ import json
 import math
 import os
 from pathlib import Path
+import struct
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from editor import theme
 from editor.catalog import traffic_catalog
 from resources.crash_events import bgd_path, load_crash_events
-from resources.event_places import level_numbers, places
+from resources.event_places import level_numbers, places, start_transform
 from resources.model_swap import (
-    CANDIDATES, GROUP_LABELS, MAX_MODELS, add_models, budget, can_add, candidates_for, group_of,
-    rename_schedule, replace_models, tram_models,
+    CANDIDATES, GROUP_LABELS, MAX_MODELS, MODEL_SLOT_BYTES, add_models, budget, can_add, candidates_for,
+    extra_models, group_of, rename_schedule, replace_models, tram_models,
 )
 from resources.native_edit import export_resources, prepare_changes, prepare_many
 from resources.native_iso import export_iso
@@ -60,6 +61,7 @@ class NativeEventsWindow(tk.Toplevel):
         self.track_bytes = None
         self.track_draft = None
         self.roads = {}
+        self.start = None
         self.schedule = None
         self.swaps = ()
         self.additions = ()
@@ -219,6 +221,12 @@ class NativeEventsWindow(tk.Toplevel):
             row=4, column=0, columnspan=4, sticky="w")
 
     def _trams(self):
+        """Models that use a slot besides the six lists: header models (trams, TSPC) and scheduled trams."""
+        if self.event is not None and self.track_bytes is not None:
+            try:
+                return extra_models(self.track_bytes, self.event.event_offset, self.schedule)
+            except ValueError:
+                pass
         return tram_models(self.schedule) if self.schedule is not None else ()
 
     def _model_root(self):
@@ -233,9 +241,12 @@ class NativeEventsWindow(tk.Toplevel):
             self.addition.set("")
             return
         room = budget(self.orders, self._trams(), self._model_root())
-        size = f" · {room['bytes'] // 1024} of {room['max_bytes'] // 1024} KB" if room["bytes"] is not None else ""
-        self.model_budget.set(f"This event loads {room['models']} of {room['max_models']} models{size} "
-                              "(the KB limit is the largest set an original event loads).")
+        special = (f", including {', '.join(room['extra'])} from the event header" if room["extra"] else "")
+        free = room["max_models"] - room["models"]
+        state = (f"{free} free" if free > 0 else "all in use: replace a model to use another one")
+        self.model_budget.set(f"Model slots: {room['models']} of {room['max_models']} used{special} · {state}. "
+                              f"The game has {MAX_MODELS} slots of {MODEL_SLOT_BYTES // 1024} KB; "
+                              "a 13th model stops the event from loading.")
         options = []
         for group, names in enumerate(CANDIDATES):
             for model in names:
@@ -279,8 +290,7 @@ class NativeEventsWindow(tk.Toplevel):
         if self.swaps:
             track = replace_models(track, self.event.event_offset, dict(self.swaps))
         if self.additions:
-            trams = tram_models(read_waves(track, self.event.event_offset))
-            track = add_models(track, self.event.event_offset, self.additions, trams=trams)
+            track = add_models(track, self.event.event_offset, self.additions)
         self.track_draft = track
         if self.schedule is not None and (self.swaps or self.additions):
             self.schedule = replace(self.schedule, models=read_waves(track, self.event.event_offset).models)
@@ -460,6 +470,17 @@ class NativeEventsWindow(tk.Toplevel):
             row=0, column=0, sticky="w")
         self.wave_warning = ttk.Label(summary, text="", style="Warning.TLabel", wraplength=900, justify="left")
         self.wave_warning.grid(row=1, column=0, sticky="w", pady=(2, 0))
+        space = ttk.Frame(summary, style="Card.TFrame")
+        space.grid(row=2, column=0, sticky="ew", pady=(6, 0))
+        space.columnconfigure(1, weight=1)
+        self.space_bar = tk.Canvas(space, width=180, height=10, highlightthickness=0,
+                                   background=theme.PALETTE["surface_alt"])
+        self.space_bar.grid(row=0, column=0, sticky="w", padx=(0, 8))
+        self.space_note = tk.StringVar()
+        self.space_label = ttk.Label(space, textvariable=self.space_note, style="CardMuted.TLabel",
+                                     wraplength=760, justify="left")
+        self.space_label.grid(row=0, column=1, sticky="w")
+        self._space_base = (None, None)
 
     def _wave_panel(self, parent):
         panel = ttk.Frame(parent, style="Card.TFrame")
@@ -633,8 +654,9 @@ class NativeEventsWindow(tk.Toplevel):
         room = budget(self.orders, self._trams())
         if not messagebox.askyesno("Add a model to the event",
                                    f"{model} ({self.labels.get(model)}) is not loaded by this event.\n\n"
-                                   f"Add it to the event's models? The event will load {room['models'] + 1} of "
-                                   f"{MAX_MODELS}. This is experimental and needs a play test.", parent=self):
+                                   f"Add it to the event's models? The event will use {room['models'] + 1} of "
+                                   f"its {MAX_MODELS} model slots. This is experimental and needs a play test.",
+                                   parent=self):
             return False
         return self.add_model(model)
 
@@ -702,14 +724,70 @@ class NativeEventsWindow(tk.Toplevel):
         warning = density_warning(on_road, vehicle_total(base) if base is not None else None)
         style = "Danger.TLabel" if on_road >= DENSITY_CRASH else "Warning.TLabel"
         self.wave_warning.configure(text=("⚠ " + warning) if warning else "", style=style)
+        self.draw_space()
+
+    def space_status(self):
+        """Traffic space of the level: dict(used, capacity, free, vehicles) or None.
+
+        The waves must fit in the event block, a fixed-size part of the track file.
+        ``capacity`` is what the waves can use there (their old bytes plus the zero
+        tail, minus what added models take); every vehicle needs 32 bytes and every
+        lane header 12 (lane headers of a wave are padded to 16).
+        """
+        track = self.track_draft if self.track_draft is not None else self.track_bytes
+        if self.schedule is None or not self.event or track is None:
+            return None
+        key = (id(track), self.event.event_offset)
+        if self._space_base[0] != key:
+            try:
+                base = read_waves(track, self.event.event_offset)
+            except ValueError:
+                return None
+            self._space_base = (key, _layout(base.waves) + base.free_bytes)
+        capacity = self._space_base[1]
+        used = _layout(self.schedule.waves)
+        free = capacity - used
+        return {"used": used, "capacity": capacity, "free": free, "vehicles": max(0, free) // 32}
 
     def free_space_text(self):
-        try:
-            base = self.initial[3]
-            used = _layout(self.schedule.waves) - _layout(base.waves)
-            return f"about {max(0, base.free_bytes - used) // 32} more vehicles fit"
-        except (AttributeError, TypeError, IndexError):
-            return ""
+        room = self.space_status()
+        return "" if room is None else f"about {room['vehicles']} more vehicles fit"
+
+    def draw_space(self):
+        room = self.space_status()
+        canvas = self.space_bar
+        canvas.delete("all")
+        if room is None:
+            self.space_note.set("")
+            return
+        p = theme.PALETTE
+        share = min(1.0, max(0.0, room["used"] / room["capacity"])) if room["capacity"] else 1.0
+        colour = p["danger"] if room["vehicles"] == 0 else p["warn"] if room["vehicles"] < 10 else p["accent"]
+        canvas.create_rectangle(0, 0, int(180 * share), 10, fill=colour, width=0)
+        if room["vehicles"] == 0:
+            state = "This level is full: remove vehicles or lanes before adding more."
+            self.space_label.configure(style="Danger.TLabel")
+        else:
+            state = f"Room for about {room['vehicles']} more vehicles."
+            self.space_label.configure(style="Warning.TLabel" if room["vehicles"] < 10 else "CardMuted.TLabel")
+        self.space_note.set(f"Traffic space: {room['used']:,} of {room['capacity']:,} bytes used. {state} "
+                            "Each level has a fixed space in its track file (32 bytes per vehicle, "
+                            "12 per lane; an added model also takes some).")
+
+    @staticmethod
+    def explain_space_error(message, room=None):
+        """A clearer text for the writer's "not enough free space" errors."""
+        if "Not enough free space" not in message:
+            return message
+        needed = ""
+        digits = "".join(ch if ch.isdigit() else " " for ch in message.split("(")[-1]).split()
+        if digits:
+            needed = f" It needs {digits[0]} more bytes."
+        total = f" This level can hold {room['capacity']:,} bytes of waves." if room else ""
+        return ("No room left in this level for that change." + needed + total +
+                " The traffic of a level must fit in its event block, a fixed-size part of the track file "
+                "(32 bytes per vehicle, 12 per lane). Remove vehicles or lanes elsewhere in this level, "
+                "or an added model, to make room.")
 
     def _show_panel(self, panel, title, text):
         for other in (self.wave_panel, self.lane_panel, self.vehicle_panel):
@@ -759,7 +837,10 @@ class NativeEventsWindow(tk.Toplevel):
         choice = self.lane_choices.get(self.new_lane.get())
         if choice is None or self.schedule is None:
             return None
-        return self.schedule.sources[choice[0]].paths[choice[1]]
+        source, slot = choice
+        if not (0 <= source < len(self.schedule.sources) and 0 <= slot < len(self.schedule.sources[source].paths)):
+            return None  # a choice left over from another event
+        return self.schedule.sources[source].paths[slot]
 
     def wave_selected(self):
         wave, lane, vehicle = self.wave_path()
@@ -839,7 +920,10 @@ class NativeEventsWindow(tk.Toplevel):
             write_waves(self.track_draft if self.track_draft is not None else self.track_bytes,
                         self.event.event_offset, schedule)
         except ValueError as exc:
-            self.status.set(str(exc))
+            text = self.explain_space_error(str(exc), self.space_status())
+            self.status.set(text)
+            if text != str(exc):
+                self.wave_warning.configure(text="⚠ " + text, style="Danger.TLabel")
             return False
         self.schedule = schedule
         self.fill_waves(keep)
@@ -1279,6 +1363,9 @@ class NativeEventsWindow(tk.Toplevel):
             else:
                 wanted = [self.schedule.lane_path(l) for l in lanes]
         points = [p for pid in wanted if 0 <= pid < len(paths) for p in paths[pid]["center"]]
+        start = getattr(self, "start", None)
+        if points and start and lane_index is None and self.map_focus != "candidate":
+            points.append(list(start[0]))  # a whole wave is framed with the player's start
         return points or [p for path in paths for p in path["center"]]
 
     def _3d(self):
@@ -1506,12 +1593,37 @@ class NativeEventsWindow(tk.Toplevel):
                     c.create_oval(x - 10, y - 10, x + 10, y + 10, outline=theme.PALETTE["accent"], width=2)
                     c.create_text(x + 12, y, anchor="w", text=f"+{len(plan[2])}", fill=theme.PALETTE["accent"],
                                   font=(theme.FAMILY, 9, "bold"))
+        self._draw_start(c, project)
         c.create_text(8, 8, anchor="nw", fill=theme.PALETTE["muted"], font=(theme.FAMILY, 8),
-                      text="● on the road   ▲ late cars enter   ○ to be added   → direction")
+                      text="● on the road   ▲ late cars enter   ○ to be added   → direction   red arrow: player start")
         marker = min(80, c.winfo_width() / 4)
         c.create_line(10, c.winfo_height() - 12, 10 + marker, c.winfo_height() - 12, fill=theme.PALETTE["muted"])
         c.create_text(10, c.winfo_height() - 16, anchor="sw", fill=theme.PALETTE["muted"], font=(theme.FAMILY, 8),
                       text=f"{marker / scale:.0f} units")
+
+    def _draw_start(self, c, project):
+        """The player's car at the start: an arrow pointing where it drives, and a label."""
+        start = getattr(self, "start", None)
+        if not start:
+            return
+        position, forward = start
+        x0, y0 = project(position)
+        ahead = [position[k] + forward[k] * 30.0 for k in range(3)]
+        x1, y1 = project(ahead)
+        dx, dy = x1 - x0, y1 - y0
+        length = math.hypot(dx, dy)
+        if length < 1e-6:  # looking straight along the car (3D view)
+            dx, dy, length = 0.0, -1.0, 1.0
+        ux, uy = dx / length, dy / length
+        tip = (x0 + ux * 14, y0 + uy * 14)
+        back = (x0 - ux * 8, y0 - uy * 8)
+        left = (back[0] - uy * 7, back[1] + ux * 7)
+        right = (back[0] + uy * 7, back[1] - ux * 7)
+        colour = theme.PALETTE["danger"]
+        c.create_polygon(*tip, *left, x0 - ux * 3, y0 - uy * 3, *right, fill=colour, outline="#ffffff",
+                         width=1.5, tags=("start",))
+        c.create_text(x0 + 10, y0 + 10, anchor="nw", text="START", fill=colour,
+                      font=(theme.FAMILY, 9, "bold"), tags=("start",))
 
     @staticmethod
     def _arrow(c, path, project, colour):
@@ -1656,8 +1768,12 @@ class NativeEventsWindow(tk.Toplevel):
         self.swaps = ()
         self.additions = ()
         self.track_draft = None
+        self.start = None
         self.map_view = None
         self.picking_lane = False
+        self.lane_choices = {}
+        if hasattr(self, "new_lane"):
+            self.new_lane.set("")
         self.heading.set("Select an event")
         self.models.delete(*self.models.get_children())
         for entry in (*self.fields, self.crash_count):
@@ -1698,6 +1814,10 @@ class NativeEventsWindow(tk.Toplevel):
             self.wave_error = f"Traffic waves are not editable for this event: {exc}"
         self.track_bytes = data
         self.event = event
+        try:
+            self.start = start_transform(data, event.bgd_stage_offset)
+        except (ValueError, struct.error):
+            self.start = None
         wrecks = event.crashbreaker_wrecks
         self.initial = (orders, tuple(format(n, ".9g") for n in event.thresholds),
                         str(wrecks) if wrecks is not None else "", waves, (), ())
@@ -1798,8 +1918,7 @@ class NativeEventsWindow(tk.Toplevel):
                 if swaps:
                     track_draft = replace_models(track_draft, event.event_offset, dict(swaps))
                 if additions:
-                    track_draft = add_models(track_draft, event.event_offset, additions,
-                                             trams=tram_models(read_waves(track_draft, event.event_offset)))
+                    track_draft = add_models(track_draft, event.event_offset, additions)
             base = read_waves(track_draft, event.event_offset)
         waves = schedule if schedule is not None and base is not None and schedule.waves != base.waves else None
         if (goals is None and wrecks is None and orders == initial[0] and waves is None

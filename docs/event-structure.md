@@ -67,6 +67,41 @@ or at least 59 units apart. These levels share their start:
 
 The event list shows the same information in the **Same start as** column.
 
+## The start grid (resource 0)
+
+| Offset | Content |
+| --- | --- |
+| `+0x000` | transform 0: the player's car. Four rows of 16 bytes: right, up, **at** (the way the car faces), position |
+| `+0x050` … `+0x190` | transforms 1–5 (0x50 bytes each); in Crash events all five sit about 6 units behind the car (probably the start slots of the race modes) |
+| `+0x1E0` | four 0x20-byte entries (point + a float of 13 to 20, then a direction): two next to the start, two near a far traffic queue; unknown |
+| `+0x3E0`, `+0x3E4` | offsets of the preview route (`0x400` and `0x560`–`0x600`), counted from the start of resource 0 |
+| `+0x400` | preview camera route ([event cameras](event-cameras.md)) |
+
+`FUN_003a20e0` adds the load address to `+0x3E0` and `+0x3E4` only (in a Grand Slam
+savestate both are exactly 0x1AD9080 higher than in the file, the address where resource
+0 sits). Everything else is plain values, so resource 0 can be copied whole from one
+event to another event of the same track.
+
+The car faces the **at** row: in a recorded Grand Slam run the car moved off the start
+exactly along it (dot product 1.000), and in all 100 events it follows the nearest road
+(median |cos| 0.998; the other rows 0.03). The lane map draws it as a red **START** arrow.
+
+**Runtime test** (isolated PCSX2, Grand Slam running, RAM edits only; the game restarts
+the event on its own after the crash):
+
+- transform 0 moved 30 units back along its road → after the restart the car stood
+  there, with the same heading;
+- transform 0 replaced by Get Bent's (same track, 415 units away) → after the restart
+  the car stood exactly at Get Bent's start (0.26 units off, same heading), but in a
+  second run it then fell through the ground. A restart does not load the track around
+  a far new spot; whether a load from the menu does is what the test ISO answers.
+
+`resources/event_places.py` has `start_transform` (read), `copy_start_grid` (copy
+resource 0 from another event of the same track) and `move_start` (new position, and
+optionally a new heading). The test ISO `outputs/Start test - levels 8 and 12.iso` uses
+them: Grand Slam (level 8) gets Get Bent's whole start grid, and Get Bent (level 12)
+starts 30 units further back.
+
 ## What a new level needs
 
 The game has 100 event slots; a new level takes the place of an existing one (the
@@ -74,16 +109,18 @@ slot keeps its name in the menus). With what is known now:
 
 - **New level at a place the game uses.** Pick an event on that track and change its
   traffic with the Traffic waves tab: every lane of the track is available, including
-  the lanes other events use. To also *start* where another event starts, the start
-  grid (resource 0) has to be copied from that event — the next editor feature to build.
+  the lanes other events use. To also *start* where another event starts, copy the start
+  grid (resource 0) from that event (`copy_start_grid`; editor button once the start test
+  ISO is confirmed in a play test).
 - **New level at a place no event uses.** Same track, new start grid (position and
   heading of the car), a new preview camera route, and traffic on the lanes there. This
   works only where the track's traffic paths (resource 2) exist; the editor already
   shows them all on the map.
 - **Still unknown** (open questions in the ledger): what resource 3 holds; what the
   four entries at resource 0 `+0x1E0` are (two next to the start, two near a far
-  traffic queue); whether moving the start grid gives a playable level (needs a test
-  ISO and a play test); and how the results tally camera picks its route.
+  traffic queue); whether a start moved far away gives a playable level when the event
+  is loaded from the menu (the start test ISO answers it); and how the results tally
+  camera picks its route.
 
 ## The crash cameras
 

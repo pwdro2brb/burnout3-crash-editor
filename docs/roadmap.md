@@ -22,9 +22,11 @@ The GitHub issues hold the completion criteria and results as the research advan
 
 ## New levels (next steps)
 
-1. **Start grid editor**: show the start (car position and heading) on the lane map, copy
-   it from another event of the same track, or place it on any lane; build a test ISO
-   where one level starts at another level's start (open question U-0003 of the ledger).
+1. **Start grid editor**: the start (car position and heading) is shown on the lane map,
+   and the code to copy it from another event of the same track or move it is ready.
+   A runtime test placed the car at a moved start after a restart; the play test of
+   `Start test - levels 8 and 12.iso` decides whether the editor gets the buttons
+   (open question U-0003 of the ledger).
 2. **Preview route**: copy or draw the camera route of resource 0 `+0x3E0` so the
    fly-by shows the new place.
 3. **Resource 0 `+0x1E0` entries**: find what the two pairs of points do (a RAM
