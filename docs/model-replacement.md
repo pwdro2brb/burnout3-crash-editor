@@ -12,8 +12,12 @@ different problem.
   game's runtime model table (traffic manager `+0x34390`, count at `+0x34450`, at most
   **12** entries) is exactly those groups concatenated in order. Grand Slam:
   `COMPCAR14, COMPCAR12, COMPCAR13 | HEVYCAR35, HEVYCAR33 | HEVYCAR20 | – | HEVYCAR22 |
-  HEVYCAR27, HEVYCAR30, HEVYCAR29`. Events that use trams add the tram model
-  (`TSPCCARn`) to the table separately.
+  HEVYCAR27, HEVYCAR30, HEVYCAR29`.
+- **Special models from the event header.** After the groups, the game (`FUN_00166f50`)
+  also loads the model ID stored at block `+0x00`, `+0x08`, `+0x10`, `+0x18` or `+0x20`
+  when bit 1, 2, 4, 8 or 16 of block `+0xB5` is set. 23 events use one: the tram
+  `TSPCCAR3` and the special vehicles `TSPCCAR1` and `TSPCCAR2`. They take a model slot
+  like any other model, even when no wave schedules them.
 - **The model files are global.** Traffic models live in `PVEH/COMP/CARnn.BTV` and
   `PVEH/HEVY/CARnn.BTV` (`COMPCAR14` is `PVEH/COMP/CAR14.BTV`), not inside each track,
   so any event can name any of them.
@@ -79,15 +83,24 @@ writes the six lists, with the new entry, into the empty space at the end of the
 and points the group headers there. Nothing else in the block changes; 52 events keep
 bytes nobody references right after the old lists, so those are left untouched.
 
-Limits, both taken from the original events:
+Limits, both read in the game code:
 
-- at most **12 models** in the game's table, counting the tram of tram events
-  (31 events are already full);
-- at most **2,728 KB** of model files, the largest set an original event loads
-  (Reiko-chet); the model files are 176–254 KB each.
+- at most **12 models**: the game allocates exactly 12 model slots
+  (`FUN_00166f50`), and the header models above count. **36 events are already full.**
+  A 13th model is written past the end of the 12-entry table, over the slot
+  pointers, and the event never finishes loading: this is why *Cool for Crash*
+  (level 91) stayed on the loading screen after `HEVYCAR19` was added to it. It
+  already loads 11 models from its groups plus the tram `TSPCCAR3` from its header.
+  Earlier versions of the editor did not count header models; they are counted now,
+  and the Models and goals tab shows the slots in use.
+- each model file must fit a **256 KB slot** (in a Grand Slam savestate the 12 slot
+  buffers are exactly `0x40000` bytes apart). Every traffic model file fits; the
+  largest is `HEVYCAR27` with 254 KB.
 
-A model can be added in 65 of the 100 events (4 more lack room at the end of the
-block). Like a replacement, an added model needs a play test: the test ISO
+A model can be added in 60 of the 100 events (64 have a free slot; 4 of those lack
+room at the end of the block). The model lists move to the free space at the end of
+the event block, so an added model also uses some of the space the waves can use
+(24 bytes for every model of the event). Like a replacement, an added model needs a play test: the test ISO
 `outputs/Grand Slam - speed and added model test.iso` adds the tuk-tuk (`COMPCAR18`) to
 Grand Slam, turns the three cars in front of the player on P21 into tuk-tuks and sets
 that lane's speed to 10 (about 16 km/h), so they should crawl.

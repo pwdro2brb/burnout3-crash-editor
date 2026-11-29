@@ -319,6 +319,32 @@ class NativeWaveTabTests(NativeEventGuiTests):
         self.assertTrue(window.close())
         self.confirm.assert_not_called()
 
+    def test_space_meter_shows_the_room_left_and_explains_a_full_level(self):
+        from dataclasses import replace
+        window = self.window
+        window.show_waves()
+        room = window.space_status()
+        self.assertEqual((room["used"], room["free"]), (240, self.base.free_bytes))
+        self.assertIn("Traffic space: 240 of 3,420 bytes used", window.space_note.get())
+        self.assertIn(f"Room for about {self.base.free_bytes // 32} more vehicles", window.space_note.get())
+        # A lane far longer than the free space: the writer refuses and the reason is explained.
+        lane = self.base.waves[0].lanes[0]
+        crowd = replace(lane, vehicles=lane.vehicles + tuple(
+            replace(lane.vehicles[-1], time=1.0 + i * 0.1) for i in range(200)))
+        self.assertFalse(window.commit_schedule(window._with_lane(0, 0, crowd)))
+        self.assertIn("No room left in this level", window.status.get())
+        self.assertIn("more bytes", window.status.get())
+        self.assertIn("fixed-size part of the track file", window.wave_warning.cget("text"))
+        self.assertEqual(window.schedule, self.base)
+
+    def test_space_error_text_keeps_other_errors_unchanged(self):
+        explain = ui.NativeEventsWindow.explain_space_error
+        self.assertEqual(explain("Wave 2 must start after wave 1."), "Wave 2 must start after wave 1.")
+        text = explain("Not enough free space in this event block for the requested waves "
+                       "(64 more bytes needed).", {"capacity": 1000})
+        self.assertIn("It needs 64 more bytes", text)
+        self.assertIn("can hold 1,000 bytes", text)
+
     def test_main_window_buttons_open_the_waves_tab(self):
         self.window.tabs.select(0)
         self.window.show_waves()
@@ -548,6 +574,27 @@ class NativeModelEditTests(unittest.TestCase):
         window.map_pitch = 0.3  # tilted: a higher point is drawn higher on screen
         tilted, _ = window._map_frame()
         self.assertLess(tilted([50, 40, 25])[1], tilted([50, 0, 25])[1])
+
+    def test_player_start_is_drawn_on_the_map(self):
+        import math
+        window = self.window
+        window.roads = {"path_count": 1, "paths": [{"center": [[0, 0, 0], [100, 0, 50]]}]}
+        window.wave_canvas.configure(width=300, height=200)
+        self.root.update()
+        window.start = ((50.0, 0.0, 25.0), (1.0, 0.0, 0.0))
+        window.draw_waves()
+        items = window.wave_canvas.find_withtag("start")
+        self.assertEqual(len(items), 2)  # the arrow and its label
+        arrow = window.wave_canvas.coords(items[0])
+        self.assertGreater(arrow[0], arrow[2])  # the tip points to +x (right on screen)
+        window.map_3d.set(True)
+        window.map_yaw, window.map_pitch = 0.0, 0.0
+        window.start = ((50.0, 0.0, 25.0), (0.0, 0.0, 1.0))  # pointing straight into the screen
+        window.draw_waves()
+        self.assertEqual(len(window.wave_canvas.find_withtag("start")), 2)
+        window.start = None
+        window.draw_waves()
+        self.assertEqual(window.wave_canvas.find_withtag("start"), ())
 
     def test_level_number_and_shared_start_appear_in_the_heading(self):
         window = self.window

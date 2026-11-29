@@ -22,8 +22,16 @@ their start offsets when it loads the block (seen in savestate RAM), so the
 writer copies the six arrays, with the new records, to the zero tail of the
 block and points the group headers there. The old arrays are left untouched
 (52 events keep unreferenced bytes right after them). Limits come from the
-originals: at most 12 models in the runtime table (trams included) and at most
-``MAX_MODEL_BYTES`` of model files, the largest total any original event loads.
+game: it allocates 12 model slots of 256 KB each (FUN_00166f50; in a Grand Slam
+savestate the 12 slot buffers are exactly 0x40000 bytes apart), so an event loads at
+most ``MAX_MODELS`` models and every model file must fit ``MODEL_SLOT_BYTES``.
+
+The slots hold the six groups *and* the special models the event header enables:
+when bit 1, 2, 4, 8 or 16 of block +0xB5 is set, the game also loads the model ID
+stored at +0x00, +0x08, +0x10, +0x18 or +0x20 (``header_models``). 23 of the 100
+events use one (a tram or another TSPC vehicle); Cool for Crash already fills all
+12 slots that way. A 13th model overwrites the slot pointers and the event never
+finishes loading, which is what the user saw after adding HEVYCAR19 to it.
 """
 from __future__ import annotations
 
@@ -35,8 +43,10 @@ from resources.traffic_waves import (
     TRAM_TYPE, _event_block, _used_ranges, read_waves, vehicle_record_offsets,
 )
 
-MAX_MODELS = 12            # entries of the runtime model table (manager +0x34390)
-MAX_MODEL_BYTES = 2793472  # largest total of .BTV files loaded by an original event (Reiko-chet)
+MAX_MODELS = 12              # model slots the game allocates (manager +0x343f0, table +0x34390)
+MODEL_SLOT_BYTES = 0x40000   # size of each slot buffer; the largest model file is 260,096 bytes
+# (flag bit at block +0xB5, offset of the model ID in the block header)
+HEADER_MODELS = ((0x01, 0x00), (0x02, 0x08), (0x04, 0x10), (0x08, 0x18), (0x10, 0x20))
 
 # Models observed in each group across the 100 USA Crash events.
 CANDIDATES = (
@@ -81,19 +91,50 @@ def tram_models(schedule) -> tuple[str, ...]:
                          if v.kind == TRAM_TYPE}))
 
 
-def budget(groups, trams=(), root=None) -> dict:
-    """How full the event's model table is: count (and bytes when ``root`` is given)."""
-    names = [name for names in groups for name in names] + list(trams)
-    result = {"models": len(names), "max_models": MAX_MODELS, "bytes": None, "max_bytes": MAX_MODEL_BYTES}
+def header_models(bgd: bytes, event_offset: int) -> tuple[str, ...]:
+    """Special models the event header adds to the model slots (trams and other TSPC vehicles)."""
+    block = _event_block(bgd, event_offset)
+    flags = block.u8(0xB5)
+    names = []
+    for bit, offset in HEADER_MODELS:
+        identifier = block.u64(offset)
+        if flags & bit and identifier:
+            model = classify_model(identifier)
+            names.append(model["asset_id"] if model["verified"] else f"0x{identifier:016X}")
+    return tuple(names)
+
+
+def extra_models(bgd: bytes, event_offset: int, schedule=None) -> tuple[str, ...]:
+    """Every model the event loads besides its six groups: header models, then scheduled trams.
+
+    In the originals each scheduled tram is also a header model; a tram that is
+    not would still need a slot, so it is counted once.
+    """
+    names = list(header_models(bgd, event_offset))
+    schedule = read_waves(bgd, event_offset) if schedule is None else schedule
+    names += [tram for tram in tram_models(schedule) if tram not in names]
+    return tuple(names)
+
+
+def budget(groups, extra=(), root=None) -> dict:
+    """How many of the 12 model slots the event uses (``extra``: header models and trams).
+
+    With ``root`` (the game folder) ``largest`` is the biggest model file, which
+    must fit one slot.
+    """
+    names = [name for names in groups for name in names] + list(extra)
+    result = {"models": len(names), "max_models": MAX_MODELS, "extra": tuple(extra),
+              "largest": None, "slot_bytes": MODEL_SLOT_BYTES}
     if root is not None:
         try:
-            result["bytes"] = sum(model_file(root, name).stat().st_size for name in names)
+            result["largest"] = max((model_file(root, name).stat().st_size for name in names
+                                     if not name.startswith("0x")), default=0)
         except OSError:
-            result["bytes"] = None
+            result["largest"] = None
     return result
 
 
-def can_add(groups, model: str, trams=(), root=None) -> str | None:
+def can_add(groups, model: str, extra=(), root=None) -> str | None:
     """None when ``model`` can be added to the event, otherwise the reason it cannot."""
     try:
         group_of(model)
@@ -101,35 +142,39 @@ def can_add(groups, model: str, trams=(), root=None) -> str | None:
         return str(error)
     if any(model in names for names in groups):
         return f"{model} is already loaded by this event."
-    room = budget(groups, trams, root)
+    room = budget(groups, extra)
     if room["models"] + 1 > MAX_MODELS:
-        return (f"This event already loads {room['models']} models (the game keeps at most {MAX_MODELS}). "
-                "Replace one instead.")
-    if root is not None and room["bytes"] is not None:
+        special = f", including {', '.join(extra)} loaded by the event header" if extra else ""
+        return (f"All {MAX_MODELS} model slots are in use ({room['models']} models{special}). "
+                "Replace a model instead: a 13th model stops the event from loading.")
+    if root is not None:
         try:
-            extra = model_file(root, model).stat().st_size
+            size = model_file(root, model).stat().st_size
         except OSError:
             return f"The file of {model} was not found in the game folder."
-        if room["bytes"] + extra > MAX_MODEL_BYTES:
-            return (f"Adding {model} would load {(room['bytes'] + extra) // 1024} KB of models, more than any "
-                    f"original event ({MAX_MODEL_BYTES // 1024} KB). Replace a model instead.")
+        if size > MODEL_SLOT_BYTES:
+            return (f"{model} is {size // 1024} KB, larger than a model slot "
+                    f"({MODEL_SLOT_BYTES // 1024} KB).")
     return None
 
 
-def add_models(bgd: bytes, event_offset: int, models, *, trams=()) -> bytes:
+def add_models(bgd: bytes, event_offset: int, models, *, extra=None) -> bytes:
     """Return a copy of the track file whose event also loads ``models``.
 
     Each model joins the group it belongs to (``CANDIDATES``). The six group
     arrays are rewritten, contiguous and in their physical order, into the zero
-    tail of the event block; nothing else in the block changes.
+    tail of the event block; nothing else in the block changes. The header models
+    and trams of the event are always counted (``extra`` adds to them).
     """
     models = list(models)
     if not models:
         return bytes(bgd)
     layout = _layout(bgd, event_offset)
     groups = [list(names) for _start, names in layout]
+    loaded = list(extra_models(bgd, event_offset))
+    loaded += [name for name in (extra or ()) if name not in loaded]
     for model in models:
-        reason = can_add(groups, model, trams)
+        reason = can_add(groups, model, loaded)
         if reason:
             raise ValueError(reason)
         groups[group_of(model)].append(model)
