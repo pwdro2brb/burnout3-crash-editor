@@ -12,6 +12,7 @@ from resources.crash_events import (
 )
 from resources.native_traffic import read_groups, reorder_groups
 from resources.model_swap import add_models, replace_models
+from resources.start_grid import read_grid, write_grid
 from resources.traffic_waves import read_waves, write_waves
 
 
@@ -26,7 +27,8 @@ def _checked_descriptor(data, start, event, values, wrecks):
 
 def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
                     expected_orders=None, crashbreaker_wrecks=None, waves=None, expected_waves=None,
-                    model_swaps=None, model_additions=None, current=None):
+                    model_swaps=None, model_additions=None, start_grid=None, start_grid_from=None,
+                    expected_start_grid=None, current=None):
     """Return relative path -> (source, replacement). Omitted fields retain each original value.
 
     ``waves`` is a WaveSchedule from resources.traffic_waves; ``expected_waves``
@@ -35,6 +37,11 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
     another event (resources.model_swap); ``model_additions`` lists models the
     event should also load. Both are applied first, so ``orders`` and ``waves``
     use the final names.
+
+    ``start_grid`` (resources.start_grid.StartGrid) replaces the start, pickups and
+    ramps; ``start_grid_from`` (an event of the same track) first copies that
+    event's whole resource 0, as the play test did; ``expected_start_grid``
+    guards against a track file that changed since it was read.
 
     ``current`` chains several events into one export: a dict of relative path ->
     bytes already edited by earlier calls. This call starts from those bytes,
@@ -61,6 +68,18 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
     edited_track = reorder_groups(edited_track, event.event_offset, orders)
     if waves is not None:
         edited_track = write_waves(edited_track, event.event_offset, waves)
+    if expected_start_grid is not None and read_grid(track, event.bgd_stage_offset) != expected_start_grid:
+        raise ValueError("The event's start grid changed on disk. Reopen the extracted folder.")
+    if start_grid_from is not None:
+        if start_grid_from.track != event.track:
+            raise ValueError("A start grid can only be copied from an event of the same track.")
+        size, target = struct.unpack_from("<2I", original_track, event.bgd_stage_offset + 0x3BC)
+        source_size, source = struct.unpack_from("<2I", original_track, start_grid_from.bgd_stage_offset + 0x3BC)
+        if size != source_size or target + size > len(edited_track) or source + size > len(original_track):
+            raise ValueError("The two start grids have different sizes.")
+        edited_track = edited_track[:target] + original_track[source:source + size] + edited_track[target + size:]
+    if start_grid is not None:
+        edited_track = write_grid(edited_track, event.bgd_stage_offset, start_grid)
     fields = []
     if thresholds is not None:
         if event.thresholds != event.bgd_thresholds:
@@ -85,7 +104,8 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
         edited_stage = edited_stage[:stage_pos] + raw + edited_stage[stage_pos + len(raw):]
         edited_track = edited_track[:track_pos] + raw + edited_track[track_pos + len(raw):]
     if stage == edited_stage and track == edited_track:
-        raise ValueError("Change a model, a goal, the Crashbreaker count or a traffic wave before exporting.")
+        raise ValueError("Change a model, a goal, the Crashbreaker count, a traffic wave or the start and "
+                         "pickups before exporting.")
     if current is not None:
         current[stage_rel], current[track_rel] = edited_stage, edited_track
     changes = {rel: (old, new)

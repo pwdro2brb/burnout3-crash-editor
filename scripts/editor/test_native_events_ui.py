@@ -255,6 +255,85 @@ class NativeEventGuiTests(unittest.TestCase):
         self.assertTrue(self.window.winfo_exists())
 
 
+class StartTabTests(NativeEventGuiTests):
+    """The Start and pickups tab edits a draft start grid that the export writes."""
+
+    def setUp(self):
+        from editor import test_start_grid as synthetic
+        from resources import start_grid as sg
+        self.sg = sg
+        self.grid = sg.read_grid(synthetic.track(), synthetic.DESCRIPTOR)
+        patch.object(ui, "read_grid", return_value=self.grid).start()
+        self.addCleanup(patch.stopall)
+        super().setUp()
+        self.tab = self.window.start_tab
+        self.window.tabs.select(self.tab.page)
+        self.tab.canvas.configure(width=400, height=300)
+        self.root.update()
+
+    def pick(self, iid):
+        self.tab.tree.selection_set(iid)
+        self.root.update()
+        self.tab.row_selected()
+
+    def test_lists_the_start_pickups_and_ramps(self):
+        tab = self.tab
+        self.assertEqual(tab.tree.get_children(), ("start", "pickup:0", "pickup:1", "pickup:2", "pickup:3", "ramp:0"))
+        self.assertIn("2 pickups in a normal Crash (4 in all modes", tab.summary.get())
+        self.assertEqual(tab.tree.item("pickup:2", "tags"), ("hidden",))  # skull only in the other modes
+        self.pick("pickup:1")
+        self.assertEqual(tab.kind.get(), "Multiplier x2")
+        tab.kind.set("Multiplier x4")
+        tab.mode_vars[2].set(False)
+        tab.apply_pickup()
+        self.assertEqual((tab.grid.pickups[1].kind, tab.grid.pickups[1].modes), (6, 5))
+        self.assertIn("Multiplier x4", self.window.status.get())
+
+    def test_placing_on_the_map_follows_the_road(self):
+        tab = self.tab
+        self.pick("start")
+        tab.toggle_placing()
+        self.assertTrue(tab.placing)
+        project, _ = tab._frame()
+        x, y = project((10.0, 0.0, 6.0))  # middle of the only road, from (0, 0, 0) to (20, 0, 12)
+        tab.press(Mock(x=x, y=y))
+        self.assertFalse(tab.placing)
+        self.assertEqual([round(v, 3) for v in tab.grid.position], [10.0, 0.0, 6.0])
+        # The car kept facing +x, so it faces along the road rather than against it.
+        self.assertGreater(tab.grid.at[0], 0.8)
+        tab.flip()
+        self.assertLess(tab.grid.at[0], -0.8)
+        tab.add_pickup()  # a new boost in the normal mode, waiting for a click
+        self.assertTrue(tab.placing)
+        tab.place_at((20.0, 0.0, 12.0), (20.0, 0.0, 12.0))
+        added = tab.grid.pickups[-1]
+        self.assertEqual((added.kind, added.modes), (0, 1))
+        self.assertAlmostEqual(added.position[1], self.sg.PICKUP_HEIGHT, places=5)
+        self.pick("ramp:0")
+        tab.remove()
+        self.assertEqual(tab.grid.ramps, ())
+
+    def test_the_draft_is_exported_and_kept_when_switching_events(self):
+        tab, window = self.tab, self.window
+        self.pick("pickup:0")
+        tab.remove()
+        plan = window._export_plan(window.event, window.get_draft(), window.initial)
+        options = plan[2]
+        self.assertEqual(len(options["start_grid"].pickups), 3)
+        self.assertEqual(options["expected_start_grid"], self.grid)
+        self.assertNotIn("start_grid_from", options)
+        window.event_list.selection_set(self.b.key)
+        self.root.update()
+        window.select()
+        self.assertEqual(len(tab.grid.pickups), 4)  # the other event has its own grid
+        window.event_list.selection_set(self.a.key)
+        self.root.update()
+        window.select()
+        self.assertEqual(len(tab.grid.pickups), 3)
+        tab.reset()
+        self.assertIsNone(window._export_plan(window.event, window.get_draft(), window.initial))
+
+
 class NativeWaveTabTests(NativeEventGuiTests):
     """The Traffic waves tab edits a draft schedule and exports it with the other fields."""
 

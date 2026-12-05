@@ -76,7 +76,9 @@ python -B scripts/editor/run_editor.py
    stream of cars that drive in later, previewed on the map), or one vehicle's model,
    colour and position/time. Any traffic model can be chosen; one the event does not load
    yet is added to it. In **Models and goals**, replace or add models, or change the goals
-   and the Crashbreaker count.
+   and the Crashbreaker count. In **Start and pickups**, move the car's start along a
+   road, and place, add, remove or change the bonus pickups (boost, cash, x2, x4…) and
+   the ramps; pickups shown in grey only appear in other Crash modes.
 4. Click **Build ISO copy…**, choose the original ISO and a new file name. If you edited
    several events, one ISO can hold all of them.
 5. Boot the **new ISO** in PCSX2 and enter the event from the game menu. A savestate made
@@ -125,7 +127,7 @@ when you get close. Live edits are lost when the event restarts; save a scene in
 | Capacity, trucks and late traffic | [traffic-capacity-and-trucks.md](docs/traffic-capacity-and-trucks.md) |
 | Dense scenes and the VIF assert | [high-density-experiments.md](docs/high-density-experiments.md) |
 | Preview fly-by and results cameras | [event-cameras.md](docs/event-cameras.md) |
-| How an event is put together, places shared by levels, the start grid, the crash camera | [event-structure.md](docs/event-structure.md) |
+| How an event is put together, places shared by levels, the start grid, pickups and ramps, the crash camera | [event-structure.md](docs/event-structure.md) |
 | Research history and early findings | [project-history.md](docs/project-history.md), [findings.md](docs/findings.md) |
 | Milestones | [repositioning](docs/repositioning-milestone.md), [moving traffic](docs/moving-traffic-reference.md), [vehicle creation](docs/vehicle-creation-milestone.md) |
 | What comes next | [roadmap.md](docs/roadmap.md) |

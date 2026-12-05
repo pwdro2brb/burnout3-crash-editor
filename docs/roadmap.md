@@ -22,13 +22,13 @@ The GitHub issues hold the completion criteria and results as the research advan
 
 ## New levels (next steps)
 
-1. **Start grid editor**: the start (car position and heading) is shown on the lane map,
-   and the code to copy it from another event of the same track or move it is ready.
-   A runtime test placed the car at a moved start after a restart; the play test of
-   `Start test - levels 8 and 12.iso` decides whether the editor gets the buttons
-   (open question U-0003 of the ledger).
-2. **Preview route**: copy or draw the camera route of resource 0 `+0x3E0` so the
-   fly-by shows the new place.
+1. **Start, pickups and ramps**: done in the **Start and pickups** tab (move the start
+   along a road, place, add, remove or change pickups and ramps, copy another event's
+   start grid). A start moved 30 units worked in a play test; the pickup and ramp edits
+   wait for the play test of `Pickups and ramp test - levels 1 and 8.iso`.
+2. **Map glitch far from the event's place**: find what ties an event to its own area
+   (open question U-0005); the preview route needs nothing more, since it flies over the
+   pickups.
 3. **Resource 0 `+0x1E0` entries**: find what the two pairs of points do (a RAM
    mutation before an automatic restart can show it).
 4. **Results tally camera**: needs savestates taken during the tally.
