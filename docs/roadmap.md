@@ -24,15 +24,16 @@ The GitHub issues hold the completion criteria and results as the research advan
 
 1. **Start, pickups and ramps**: done in the **Start and pickups** tab (move the start
    along a road, place, add, remove or change pickups and ramps, copy another event's
-   start grid). A start moved 30 units worked in a play test; the pickup and ramp edits
-   wait for the play test of `Pickups and ramp test - levels 1 and 8.iso`.
-2. **Map glitch far from the event's place**: find what ties an event to its own area
-   (open question U-0005); the preview route needs nothing more, since it flies over the
-   pickups.
-3. **Resource 0 `+0x1E0` entries**: find what the two pairs of points do (a RAM
+   start grid). The moved start and the pickup and ramp edits worked in play tests.
+2. **Levels at new places**: done: **Move the whole level to** puts a level at any
+   junction of its track (`New places test - levels 2, 4 and 26.iso` awaits a play test).
+   The earlier "map glitch" was only the copied start and pickups (U-0005 closed).
+3. **Crash on a track without Crash events** (M and P tracks): turn one race stage into
+   a Crash event and point a Crash slot to it (open question U-0006).
+4. **Resource 0 `+0x1E0` entries**: find what the two pairs of points do (a RAM
    mutation before an automatic restart can show it).
-4. **Results tally camera**: needs savestates taken during the tally.
-5. **Model previews**: decode how the parts of a `.BTV` model are placed to draw each
+5. **Results tally camera**: needs savestates taken during the tally.
+6. **Model previews**: decode how the parts of a `.BTV` model are placed to draw each
    traffic model.
 
 ## Testing the first persistent move

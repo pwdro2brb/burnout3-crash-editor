@@ -128,15 +128,63 @@ the event on its own after the crash):
 **Play test** (`Start test - levels 8 and 12.iso`, played from the menu): Get Bent
 (level 12), with its start 30 units further back, worked. Grand Slam (level 8), with
 Get Bent's whole resource 0, started the car at Get Bent's place with Grand Slam's
-traffic and showed **Get Bent's pickups** (multipliers), but the map glitched there.
-Something outside resource 0 still ties an event to its own place: the event
-descriptors of the two events differ only in the player's car, the key, the goals and
-the resource offsets, and the per-event number at STAGEHED `+0x3C0` is a sequence
-(184 to 192 on that track), not a place. This is open question U-0005.
+traffic and showed **Get Bent's pickups** (multipliers). That is exactly what the copy
+does: only the player's position and the pickups change, everything else of the event
+stays (the user confirmed this; no rendering problem was seen). The pickup and ramp test
+that followed (an x2 and a new x4 in front of Grand Slam's start, a new ramp, Trailer
+Trash's cash pickups turned into multipliers) also worked.
 
 `resources/start_grid.py` reads and writes the start, the pickups and the ramps, places
 them on a road and copies a whole resource 0 from another event of the same track; the
 **Start and pickups** tab of the editor uses it.
+
+## Moving a level to another junction
+
+`resources/junctions.py` finds the junctions of a track from its traffic paths: places
+where two paths cross at the same height (within 4 units) at an angle of 25° or more,
+merged within 40 units. A junction is *used* when an event's start or pickups are within
+150 units of it. The 18 Crash track files have 159 junctions; 104 have no event nearby
+(71 of them with three or more roads), for example US_C1_V1's J1 (9 roads, 837 units
+from any level).
+
+`resources/relocate.py` moves a whole level to one of them, keeping its design:
+
+- the car starts as far before the new junction as it started before the old one, on
+  the road leading into it (by default the longest one);
+- the pickups and ramps keep their places around the junction, turned with the
+  approach road, and are put back on the nearest road;
+- every traffic road the waves use gets the road that plays the same part at the new
+  junction: about the same angle to the car's approach (within 35°) and the same side,
+  so a queue waiting on the car's right still waits on its right, as far from the
+  junction; entry points, release times and lane speeds come along. Vehicles that would
+  stand past the end of their new road are left out, and so are roads with no match.
+
+Results on the disc: Twister (level 4) to US_C1_V1 J1 kept 28 of its 28 vehicles,
+Danger Zone (level 26) to J2 kept 44 of 44, Cross Traffic (level 2) to the top avenue
+of US_C2_V1 (J8, a junction with a short side road) kept 20 of 45. The editor does this
+with **Move the whole level to** in the Start and pickups tab; the test ISO
+`New places test - levels 2, 4 and 26.iso` holds the three.
+
+Not moved: the event block's other tables (`+0x9C` points, the 0x48-byte per-wave
+records, `+0xAC`) and resource 0's `+0x1E0` entries; their purpose is unknown, so the
+play test decides whether they matter.
+
+## Tracks without Crash events
+
+`DATA/STAGEHED.BIN` is the game's table of every stage: 377 records for 36 track
+variants (100 Crash events with keys starting `1G`, 181 stages without a key, the rest
+keys starting 00–03 and 0A–0E). Its `+0x3C0` is the record's own row. Every track's
+`GAMEDATA.BGD`, with or without Crash events, has the same stage table at `+0x260` (count,
+first descriptor at `0x3000`, end), descriptors of 0x800 bytes with the same four
+resources, and version-8 event blocks with traffic; the race stages of a track share one
+resource 0 without pickups. 18 variants have no Crash event: all M and P tracks,
+EU_C1_V2 and AS_C1_V2.
+
+So a Crash on such a track needs a Crash descriptor in its `GAMEDATA.BGD` (key, goals,
+Crashbreaker count, its own resource 0 and event block, the track's resources 2 and 3)
+and one of the 100 Crash slots (STAGEHED record and progression entry) pointed at it.
+The files must keep their size in the ISO, so the first experiment will turn one race
+stage of a race-only track into the Crash event (open question U-0006).
 
 ## What a new level needs
 
@@ -146,15 +194,14 @@ slot keeps its name in the menus). With what is known now:
 - **New level at a place the game uses.** Pick an event on that track and change its
   traffic with the Traffic waves tab: every lane of the track is available, including
   the lanes other events use. Move the start along its road and place the pickups and
-  ramps in the **Start and pickups** tab. Copying another event's whole start grid
-  works for the car and its pickups, but a start far from the event's own place
-  glitches the map (open question U-0005).
-- **New level at a place no event uses.** Same track, a new start, pickups and ramps
-  placed there (the preview flies over the pickups), and traffic on the lanes there,
-  as far as the map glitch above allows.
-- **Still unknown** (open questions in the ledger): what keeps the map tied to the
-  event's own place; what resource 3 holds; what the four entries at resource 0
-  `+0x1E0` are; and how the results tally camera picks its route.
+  ramps in the **Start and pickups** tab, or copy another event's start, pickups and
+  ramps.
+- **New level at a place no event uses.** **Move the whole level to** a free junction of
+  the track, then adjust the traffic, pickups and start there.
+- **New level on a track without Crash events:** next research step (U-0006).
+- **Still unknown** (open questions in the ledger): what resource 3 holds; what the
+  four entries at resource 0 `+0x1E0` are; and how the results tally camera picks its
+  route.
 
 ## The crash cameras
 

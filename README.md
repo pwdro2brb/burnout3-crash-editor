@@ -78,7 +78,10 @@ python -B scripts/editor/run_editor.py
    yet is added to it. In **Models and goals**, replace or add models, or change the goals
    and the Crashbreaker count. In **Start and pickups**, move the car's start along a
    road, and place, add, remove or change the bonus pickups (boost, cash, x2, x4…) and
-   the ramps; pickups shown in grey only appear in other Crash modes.
+   the ramps; pickups shown in grey only appear in other Crash modes. **Move the whole
+   level to** puts the level (start, pickups, ramps and traffic) at another junction of
+   the track, including junctions no level uses. In the waves tab, **Duplicate**, **Copy**
+   and **Paste** copy a wave within an event or to another event of the same track.
 4. Click **Build ISO copy…**, choose the original ISO and a new file name. If you edited
    several events, one ISO can hold all of them.
 5. Boot the **new ISO** in PCSX2 and enter the event from the game menu. A savestate made

@@ -38,6 +38,7 @@ LANE_COLOURS = theme.LANE_COLOURS
 EMPTY_HINT = ("Select a wave, a lane or a vehicle in the list on the left. "
               "Tip: select a lane and use \"Add several\" to fill it quickly.")
 KMH_PER_SPEED_UNIT = 1.609344  # the game's speed values read as miles per hour (nominal)
+HIGHEST_ORIGINAL_GOAL = 850_000  # T-boned's gold; no original goal has seven digits
 MAP_HEIGHT_SCALE = 2.0  # the 3D lane map stretches heights so slopes and bridges stand out
 NOT_LOADED = " — not loaded yet"
 PLAY_NOTE = ("To test it, start THIS new ISO in PCSX2 (System → Boot ISO) and enter the event from the "
@@ -211,6 +212,7 @@ class NativeEventsWindow(tk.Toplevel):
             ttk.Label(limits, text=label, style="CardMuted.TLabel").grid(row=1, column=i, sticky="w")
             entry = ttk.Entry(limits, width=10, state="disabled")
             entry.grid(row=2, column=i, sticky="ew", padx=(0, 6))
+            entry.bind("<KeyRelease>", lambda _e: self.goals_changed())
             self.fields.append(entry)
         ttk.Label(limits, text="Wrecks for Crashbreaker (6–15)", style="CardMuted.TLabel").grid(
             row=1, column=3, sticky="w")
@@ -222,6 +224,23 @@ class NativeEventsWindow(tk.Toplevel):
         self.crash_note = tk.StringVar()
         ttk.Label(limits, textvariable=self.crash_note, style="Warning.TLabel", wraplength=700).grid(
             row=4, column=0, columnspan=4, sticky="w")
+        self.goal_note = tk.StringVar()
+        ttk.Label(limits, textvariable=self.goal_note, style="Warning.TLabel", wraplength=700).grid(
+            row=5, column=0, columnspan=4, sticky="w")
+
+    def goals_changed(self):
+        """Warn about goals of a million or more: the game's own goals never reach seven digits."""
+        values = []
+        for entry in self.fields:
+            try:
+                values.append(int(entry.get()))
+            except ValueError:
+                pass
+        big = [v for v in values if v >= 1_000_000]
+        self.goal_note.set(
+            f"⚠ No original level has a goal of a million or more (the highest is {HIGHEST_ORIGINAL_GOAL:,}). "
+            "With a gold of 1,400,000 the in-game display showed two numbers, so keep goals below "
+            "1,000,000 unless you want to test it." if big else "")
 
     def _trams(self):
         """Models that use a slot besides the six lists: header models (trams, TSPC) and scheduled trams."""
@@ -387,15 +406,26 @@ class NativeEventsWindow(tk.Toplevel):
         self.wave_help = ttk.Label(intro, text=WAVE_HELP, style="CardMuted.TLabel", wraplength=900, justify="left")
         self.wave_help.grid(row=0, column=0, sticky="w")
         intro.bind("<Configure>", lambda e: self.wave_help.configure(wraplength=max(300, e.width - 10)))
-        page.rowconfigure(1, weight=0)
-        page.rowconfigure(2, weight=1)
-        self.wave_timeline = tk.Canvas(page, height=190, background=theme.PALETTE["surface_alt"],
+        page.rowconfigure(1, weight=1)
+        # Every area is resizable: drag the gaps between them (like the panels of VS Code).
+        split = ttk.Panedwindow(page, orient="horizontal")
+        split.grid(row=1, column=0, columnspan=2, sticky="nsew", pady=(8, 0))
+        left_pane = ttk.Panedwindow(split, orient="vertical")
+        right_pane = ttk.Panedwindow(split, orient="vertical")
+        split.add(left_pane, weight=5)
+        split.add(right_pane, weight=4)
+        self.wave_split = (split, left_pane, right_pane)
+        timeline_box = ttk.Frame(left_pane, style="Card.TFrame", padding=(0, 0, 6, 8))
+        timeline_box.columnconfigure(0, weight=1)
+        timeline_box.rowconfigure(0, weight=1)
+        left_pane.add(timeline_box, weight=1)
+        self.wave_timeline = tk.Canvas(timeline_box, height=190, background=theme.PALETTE["surface_alt"],
                                        highlightthickness=1, highlightbackground=theme.PALETTE["border"])
-        self.wave_timeline.grid(row=1, column=0, sticky="nsew", pady=(8, 10))
+        self.wave_timeline.grid(row=0, column=0, sticky="nsew")
         self.wave_timeline.bind("<Configure>", lambda _: self.draw_timeline())
         self.wave_timeline.bind("<Button-1>", self.timeline_click)
-        map_area = ttk.Frame(page, style="Card.TFrame")
-        map_area.grid(row=1, column=1, sticky="nsew", padx=(12, 0), pady=(8, 10))
+        map_area = ttk.Frame(right_pane, style="Card.TFrame", padding=(6, 0, 0, 8))
+        right_pane.add(map_area, weight=2)
         map_area.columnconfigure(0, weight=1)
         map_area.rowconfigure(1, weight=1)
         map_bar = ttk.Frame(map_area, style="Card.TFrame")
@@ -419,8 +449,8 @@ class NativeEventsWindow(tk.Toplevel):
         self.wave_canvas.bind("<Double-Button-1>", lambda _e: self.map_whole_track())
         self.wave_canvas.bind("<ButtonPress-3>", self.map_rotate_start)
         self.wave_canvas.bind("<B3-Motion>", self.map_rotate_motion)
-        left = ttk.Frame(page, style="Card.TFrame")
-        left.grid(row=2, column=0, sticky="nsew")
+        left = ttk.Frame(left_pane, style="Card.TFrame", padding=(0, 8, 6, 0))
+        left_pane.add(left, weight=3)
         left.columnconfigure(0, weight=1)
         left.rowconfigure(0, weight=1)
         self.wave_tree = ttk.Treeview(left, columns=("detail", "when"), selectmode="browse", height=10)
@@ -439,12 +469,14 @@ class NativeEventsWindow(tk.Toplevel):
         self.wave_tree.bind("<<TreeviewSelect>>", lambda _: self.wave_selected())
         tree_buttons = ttk.Frame(left, style="Card.TFrame")
         tree_buttons.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(8, 0))
-        ttk.Button(tree_buttons, text="+ Add wave", command=self.add_wave).pack(side="left")
-        ttk.Button(tree_buttons, text="Export waves JSON…", command=self.export_waves_json).pack(side="right")
-        ttk.Button(tree_buttons, text="Import waves JSON…", command=self.import_waves_json).pack(
-            side="right", padx=(0, 6))
-        holder = tk.Frame(page, background=theme.PALETTE["border"])
-        holder.grid(row=2, column=1, sticky="nsew", padx=(12, 0))
+        for text, command, side in (("+ Add wave", self.add_wave, "left"), ("Duplicate", self.duplicate_wave, "left"),
+                                    ("Copy", self.copy_wave, "left"), ("Paste", self.paste_wave, "left"),
+                                    ("Export JSON…", self.export_waves_json, "right"),
+                                    ("Import JSON…", self.import_waves_json, "right")):
+            ttk.Button(tree_buttons, text=text, style="Small.TButton", width=len(text) + 1,
+                       command=command).pack(side=side, padx=(0, 4) if side == "left" else (4, 0))
+        holder = tk.Frame(right_pane, background=theme.PALETTE["border"])
+        right_pane.add(holder, weight=3)
         area = theme.ScrollArea(holder)
         area.pack(fill="both", expand=True, padx=1, pady=1)
         self.inspector = ttk.Frame(area.inner, style="Card.TFrame", padding=12)
@@ -466,7 +498,7 @@ class NativeEventsWindow(tk.Toplevel):
             panel.grid(row=2, column=0, sticky="ew")
             panel.grid_remove()
         summary = ttk.Frame(page, style="Card.TFrame")
-        summary.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        summary.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(10, 0))
         summary.columnconfigure(0, weight=1)
         self.wave_note = tk.StringVar()
         ttk.Label(summary, textvariable=self.wave_note, style="Card.TLabel", wraplength=900).grid(
@@ -978,6 +1010,53 @@ class NativeEventsWindow(tk.Toplevel):
         n = len(waves) - 1
         self.commit_schedule(replace(self.schedule, waves=waves), f"w{n}",
                              f"Wave {n + 1} added 5 s after the previous one. Add a lane to give it traffic.")
+
+    def _picked_wave(self):
+        wave, _lane, _vehicle = self.wave_path()
+        if self.schedule is None or wave is None:
+            self.status.set(self.wave_error or "Select a wave (or something in it) first.")
+            return None
+        return wave
+
+    def copy_wave(self):
+        """Keep the selected wave, with its lanes, vehicles and lane speeds, to paste it later."""
+        n = self._picked_wave()
+        if n is None:
+            return
+        schedule = self.schedule
+        wave = schedule.waves[n]
+        self.wave_clipboard = dict(
+            track=self.event.track, title=self.event.title.strip(), number=n + 1, wave=wave,
+            lane_paths=[schedule.lane_path(lane) for lane in wave.lanes],
+            speed_paths=[schedule.sources[item.source].paths[item.slot] for item in wave.speeds],
+            models=dict(schedule.models))
+        self.status.set(f"Wave {n + 1} copied ({len(wave.lanes)} lanes). Paste it into this event or another "
+                        f"event of the {self.event.track} track.")
+
+    def duplicate_wave(self):
+        if self._picked_wave() is not None:
+            self.copy_wave()
+            self.paste_wave()
+
+    def paste_wave(self):
+        """Append the copied wave 5 s after the last one, matching its lanes by road path."""
+        clip = getattr(self, "wave_clipboard", None)
+        if self.schedule is None or not self.event:
+            self.status.set(self.wave_error or "Select an event first.")
+            return
+        if clip is None:
+            self.status.set("Copy a wave first (select it and click Copy).")
+            return
+        try:
+            wave, notes = paste_wave(self.schedule, clip, self.event.track)
+        except ValueError as exc:
+            self.status.set(str(exc))
+            return
+        waves = self.schedule.waves + (wave,)
+        n = len(waves) - 1
+        message = (f"Wave {clip['number']} of {clip['title']} pasted as wave {n + 1} at {wave.start:g} s."
+                   + (" " + " ".join(notes) if notes else ""))
+        self.commit_schedule(replace(self.schedule, waves=waves), f"w{n}", message)
 
     def remove_wave(self):
         picked = self._need(0)
@@ -1794,6 +1873,7 @@ class NativeEventsWindow(tk.Toplevel):
             entry.configure(state="disabled")
         self.limit_note.set("")
         self.crash_note.set("")
+        self.goal_note.set("")
         self.map_info.set("")
         self.wave_note.set("")
         self.wave_tree.delete(*self.wave_tree.get_children())
@@ -1857,6 +1937,7 @@ class NativeEventsWindow(tk.Toplevel):
             entry.configure(state="normal" if aligned else "readonly")
         self.limit_note.set("Type the goals in whole dollars." if aligned else
                             "The track and catalogue goals differ. The original values will be kept.")
+        self.goals_changed()
         supported = wrecks is not None and 6 <= wrecks <= 15 and wrecks == event.bgd_crashbreaker_wrecks
         self.crash_count.configure(state="normal")
         self.crash_count.insert(0, count)
@@ -2111,6 +2192,69 @@ class ProgressDialog(tk.Toplevel):
 def _set(entry, text):
     entry.delete(0, "end")
     entry.insert(0, text)
+
+
+def paste_wave(schedule, clip, track):
+    """(new wave, notes): ``clip`` (from copy_wave) placed after the last wave of ``schedule``.
+
+    Lanes and lane speeds are matched by road path, since each event numbers its
+    traffic sources differently; models the event does not load are replaced by a
+    loaded model of the same type.
+    """
+    if clip["track"] != track:
+        raise ValueError(f"That wave comes from the {clip['track']} track; waves can only be pasted into "
+                         f"events of the same track.")
+    by_path = {}
+    for source_index, source in enumerate(schedule.sources):
+        for slot, path in enumerate(source.paths):
+            by_path.setdefault(path, []).append((source_index, slot))
+    used = set()
+
+    def slot_for(path):
+        for pair in by_path.get(path, []):
+            if pair not in used:
+                used.add(pair)
+                return pair
+        raise ValueError(f"This event has no free traffic source on road P{path} for the pasted wave.")
+
+    last = schedule.waves[-1].start
+    start = round(last + 5.0, 3)
+    shift = start - clip["wave"].start
+    loaded = loaded_models(schedule)
+    replaced = set()
+
+    def model_for(name, kind):
+        if name in schedule.models:
+            return name
+        same = [m for m in loaded["vehicles"] if vehicle_type_for(schedule, m) == kind]
+        if not same:
+            raise ValueError(f"This event loads no model of the type of {name}; add one in Models and goals.")
+        replaced.add(name)
+        return same[0]
+
+    lanes = []
+    for lane, path in zip(clip["wave"].lanes, clip["lane_paths"]):
+        source, slot = slot_for(path)
+        vehicles = []
+        for index, vehicle in enumerate(lane.vehicles):
+            model = model_for(vehicle.model, vehicle.kind)
+            trailer = vehicle.trailer
+            if trailer and trailer not in schedule.models:
+                trailer = (loaded["trailers"] or [None])[0]
+                if trailer is None:
+                    raise ValueError("This event loads no trailer for the pasted trucks.")
+                replaced.add(vehicle.trailer)
+            timed = index >= lane.initial
+            vehicles.append(replace(vehicle, model=model, trailer=trailer,
+                                    time=round(vehicle.time + shift, 3) if timed else vehicle.time))
+        lanes.append(replace(lane, source=source, slot=slot, vehicles=tuple(vehicles)))
+    used.clear()
+    speeds = []
+    for item, path in zip(clip["wave"].speeds, clip["speed_paths"]):
+        source, slot = slot_for(path)
+        speeds.append(replace(item, source=source, slot=slot))
+    notes = [f"Replaced by loaded models: {', '.join(sorted(replaced))}."] if replaced else []
+    return TrafficWave(start, tuple(lanes), tuple(speeds)), notes
 
 
 def _layout(waves):
