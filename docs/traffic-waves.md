@@ -51,7 +51,12 @@ print the same listing for any event.
 ### In the editor window
 
 **Waves & models (disc)…** (top-right button of the editor) opens the events on the
-disc. The **Traffic waves** tab has:
+disc. The **Traffic waves** tab has the areas below; drag the gaps between them to make
+any of them bigger. Under the list, **Duplicate** adds a copy of the selected wave 5 s
+after the last one, and **Copy** / **Paste** take a wave (lanes, vehicles, lane speeds)
+to another event of the same track: its lanes go to the same roads, since each event
+numbers its traffic sources differently, and models the other event does not load are
+replaced by a loaded model of the same type.
 
 - A **timeline**: one bar per wave from the moment it loads (with how many cars it puts
   on the road), and one row per lane with a dot for every car that drives in later.

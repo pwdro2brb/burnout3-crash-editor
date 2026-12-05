@@ -47,6 +47,7 @@ Trailers have a separate visual argument, preserved by the editor. Details in
 | 28/11/2026 (one ISO for several events, 3D map, levels) | 505 distributable | user confirmed lane speed and added model in game; several events per ISO, 3D lane map, level numbers and shared starts |
 | 29/11/2026 (model slots, traffic space, player start) | 524 distributable (3 skipped) | level 91 diagnosed: a 13th model (header models now counted); traffic space meter; START arrow on the map; two-bus ISO for all 100 levels and a start-grid test ISO built |
 | 05/12/2026 (start, pickups and ramps) | 545 distributable (3 skipped) | user confirmed the two-bus ISO (level 91 fixed) and the moved start; pickups and ramps decoded; Start and pickups tab |
+| 05/12/2026 (levels at new places) | 556 distributable (3 skipped) | user confirmed pickups and ramps; Move the whole level to another junction; wave duplicate, copy and paste; resizable panes; warning for 7-digit goals |
 
 "Private" tests use local captures of game memory and are not distributed.
 

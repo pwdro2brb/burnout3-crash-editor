@@ -96,6 +96,18 @@ class NativeEventGuiTests(unittest.TestCase):
         self.assertIn("differ", window.limit_note.get())
         self.error.assert_not_called()
 
+    def test_goals_of_a_million_or_more_are_flagged(self):
+        window = self.window
+        entry = window.fields[0]
+        entry.delete(0, "end")
+        entry.insert(0, "1400000")
+        window.goals_changed()
+        self.assertIn("No original level has a goal of a million", window.goal_note.get())
+        entry.delete(0, "end")
+        entry.insert(0, "999999")
+        window.goals_changed()
+        self.assertEqual(window.goal_note.get(), "")
+
     def test_filter_remembers_model_order_and_thresholds(self):
         window = self.window
         window.models.selection_set("0/0", "1/0")
@@ -313,6 +325,51 @@ class StartTabTests(NativeEventGuiTests):
         tab.remove()
         self.assertEqual(tab.grid.ramps, ())
 
+    def test_copying_another_events_grid_asks_first(self):
+        from editor import start_tab
+        tab = self.tab
+        far = self.sg.place_start(self.grid, (900.0, 0.0, 30.0), (1.0, 0.0, 0.0))
+        tab._sources = {"Level 12 · Other · 890 units away": (self.b.key, far, 890.0)}
+        tab.source.set("Level 12 · Other · 890 units away")
+        with patch.object(start_tab.messagebox, "askyesno", return_value=False) as ask:
+            tab.copy_from()
+        ask.assert_called_once()
+        self.assertIsNone(tab.copied_from)
+        with patch.object(start_tab.messagebox, "askyesno", return_value=True):
+            tab.copy_from()
+        self.assertEqual((tab.copied_from, tab.grid.position), (self.b.key, (900.0, 0.0, 30.0)))
+        self.assertIn("traffic waves stay where they are", tab.warning.cget("text"))
+        tab.reset()
+        self.assertEqual(tab.warning.cget("text"), "")
+
+    def test_moving_the_whole_level_updates_waves_and_start_and_can_be_undone(self):
+        from editor import start_tab
+        from resources import relocate
+        tab, window = self.tab, self.window
+        here = {"centre": (110.0, 3.8, 30.0), "paths": [0, 1], "used_by": ["x"], "nearest": 0.0, "label": "J0"}
+        there = {"centre": (900.0, 0.0, 30.0), "paths": [2, 3], "used_by": [], "nearest": 790.0, "label": "J1"}
+        tab._junctions = {"J0 · 2 roads · used": here, "J1 · 2 roads · free": there}
+        tab.junction.set("J1 · 2 roads · free")
+        moved_grid = self.sg.place_start(self.grid, (700.0, 0.0, 30.0), (1.0, 0.0, 0.0))
+        old_schedule, new_schedule = Mock(name="old waves"), Mock(name="new waves")
+        old_schedule.waves = new_schedule.waves = ()
+        window.schedule = old_schedule
+        plan = relocate.Plan(new_schedule, moved_grid, {}, [], ["The car starts 200 units before it."])
+        commit = Mock(return_value=True)
+        with patch.object(window, "commit_schedule", commit), \
+                patch.object(start_tab.rl, "relocate", return_value=plan) as moved, \
+                patch.object(start_tab.messagebox, "askyesno", return_value=True) as ask:
+            tab.move_level()
+            self.assertIs(moved.call_args.args[3], here)  # the level's own junction is the nearest one
+            self.assertIn("from J0 to J1", ask.call_args.args[1])
+            self.assertIs(commit.call_args.args[0], new_schedule)
+            self.assertEqual(tab.grid, moved_grid)
+            self.assertIn("whole level was moved to J1", tab.warning.cget("text"))
+            tab.reset()
+            self.assertIs(commit.call_args.args[0], old_schedule)  # the traffic is put back too
+        self.assertEqual(tab.grid, self.grid)
+        self.assertIsNone(tab.moved_to)
+
     def test_the_draft_is_exported_and_kept_when_switching_events(self):
         tab, window = self.tab, self.window
         self.pick("pickup:0")
@@ -423,6 +480,28 @@ class NativeWaveTabTests(NativeEventGuiTests):
                        "(64 more bytes needed).", {"capacity": 1000})
         self.assertIn("It needs 64 more bytes", text)
         self.assertIn("can hold 1,000 bytes", text)
+
+    def test_a_wave_can_be_duplicated_copied_and_pasted(self):
+        window = self.window
+        self.pick("w1/l0")  # anything inside wave 2 selects that wave
+        window.duplicate_wave()
+        waves = window.schedule.waves
+        self.assertEqual(len(waves), 3)
+        self.assertEqual(waves[2].start, 14.0)  # 5 s after the last wave
+        original, copy = waves[1], waves[2]
+        self.assertEqual([(l.source, l.slot) for l in copy.lanes], [(l.source, l.slot) for l in original.lanes])
+        shift = copy.start - original.start
+        lane_a, lane_b = original.lanes[0], copy.lanes[0]
+        self.assertEqual([v.distance for v in lane_b.vehicles[:lane_b.initial]],
+                         [v.distance for v in lane_a.vehicles[:lane_a.initial]])
+        self.assertEqual([round(v.time, 3) for v in lane_b.vehicles[lane_b.initial:]],
+                         [round(v.time + shift, 3) for v in lane_a.vehicles[lane_a.initial:]])
+        self.assertEqual(copy.speeds, original.speeds)
+        self.assertIn("pasted as wave 3", window.status.get())
+        window.wave_clipboard["track"] = "US_C2_V1"
+        window.paste_wave()
+        self.assertIn("only be pasted into events of the same track", window.status.get())
+        self.assertEqual(len(window.schedule.waves), 3)
 
     def test_main_window_buttons_open_the_waves_tab(self):
         self.window.tabs.select(0)

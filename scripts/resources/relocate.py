@@ -1,0 +1,265 @@
+"""Move a whole Crash level from its junction to another junction of the same track.
+
+The level keeps its design: the car starts as far before the new junction as it
+started before the old one, the pickups and ramps keep their places around the
+junction (turned with the approach road), and every traffic lane is moved onto the
+road that takes its place at the new junction, with the same distances to the
+junction, entry points, release times and lane speeds.
+
+What stays where it was: the event block's other tables (+0x9C points, the 0x48-byte
+per-wave records, +0xAC) and resource 0's +0x1E0 entries, whose purpose is unknown.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+import math
+
+from resources import start_grid as sg
+from resources.native_roads import point_at_distance
+
+MATCH_DISTANCE = 30.0   # a lane must land within this many units of a road at the new junction
+MATCH_COS = 0.7         # and run within ~45 degrees of that road's direction
+JUNCTION_REACH = 45.0   # a road takes part in a junction when it passes this close to its centre
+ROLE_ANGLE = math.radians(35)  # a lane's new road must cross at about the same angle to the approach
+
+
+@dataclass
+class Plan:
+    schedule: object
+    grid: object
+    lane_map: dict
+    dropped: list
+    notes: list
+
+
+def _geometry(path):
+    return path.get("control_centers") or [], path.get("control_distances") or []
+
+
+def project(path, point):
+    """(distance along ``path``, horizontal gap, unit direction) of the point of ``path`` nearest ``point``."""
+    centers, distances = _geometry(path)
+    best = None
+    for k in range(len(centers) - 1):
+        a, b = centers[k], centers[k + 1]
+        dx, dz = b[0] - a[0], b[2] - a[2]
+        length2 = dx * dx + dz * dz
+        if length2 <= 1e-12:
+            continue
+        t = max(0.0, min(1.0, ((point[0] - a[0]) * dx + (point[2] - a[2]) * dz) / length2))
+        gap = math.hypot(a[0] + t * dx - point[0], a[2] + t * dz - point[2])
+        if best is None or gap < best[1]:
+            length = math.sqrt(length2)
+            best = (distances[k] + t * (distances[k + 1] - distances[k]), gap, (dx / length, dz / length))
+    return best
+
+
+def direction_at(path, distance):
+    a = point_at_distance(path, distance - 2.0)
+    b = point_at_distance(path, distance + 2.0)
+    dx, dz = b[0] - a[0], b[2] - a[2]
+    length = math.hypot(dx, dz) or 1.0
+    return dx / length, dz / length
+
+
+def _rotate(vector, angle):
+    c, s = math.cos(angle), math.sin(angle)
+    return vector[0] * c - vector[1] * s, vector[0] * s + vector[1] * c
+
+
+class Mover:
+    """Turn and move points from the old junction to the new one (seen from above)."""
+
+    def __init__(self, old_centre, new_centre, angle):
+        self.old, self.new, self.angle = old_centre, new_centre, angle
+
+    def point(self, p):
+        x, z = _rotate((p[0] - self.old[0], p[2] - self.old[2]), self.angle)
+        return (self.new[0] + x, self.new[1] + (p[1] - self.old[1]), self.new[2] + z)
+
+    def direction(self, d):
+        return _rotate(d, self.angle)
+
+
+def approaches(roads, junction):
+    """(path, distance at the junction, direction) for every path through ``junction``."""
+    result = []
+    for path in roads["paths"]:
+        if path["id"] not in junction["paths"]:
+            continue
+        hit = project(path, junction["centre"])
+        if hit and hit[1] < 15.0:
+            result.append((path, hit[0], hit[2]))
+    return result
+
+
+def nearest_road(roads, point, direction=None, *, exclude=()):
+    """(path, distance, gap) of the road nearest ``point`` (optionally running along ``direction``)."""
+    best = None
+    for path in roads["paths"]:
+        if path["id"] in exclude:
+            continue
+        hit = project(path, point)
+        if hit is None:
+            continue
+        distance, gap, along = hit
+        if direction is not None and along[0] * direction[0] + along[1] * direction[1] < MATCH_COS:
+            continue
+        if best is None or gap < best[2]:
+            best = (path, distance, gap)
+    return best
+
+
+def relocate(schedule, grid, roads, old_junction, new_junction, approach=None) -> Plan:
+    """Plan of the level moved from ``old_junction`` to ``new_junction`` (junctions from find_junctions).
+
+    ``approach`` is the path id the car drives along into the new junction; by default
+    the path through it with the longest road before the junction.
+    """
+    paths = {p["id"]: p for p in roads["paths"]}
+    old_hit = nearest_road(roads, grid.position, (grid.at[0], grid.at[2]))
+    if old_hit is None:
+        raise ValueError("The car's start is not on a known road.")
+    old_path, start_distance, _ = old_hit
+    old_cross = project(old_path, old_junction["centre"])
+    lead = old_cross[0] - start_distance       # how far the car drives to reach the junction
+    if lead <= 0:
+        lead = math.dist(grid.position, old_junction["centre"])
+    old_dir = direction_at(old_path, old_cross[0])
+    options = approaches(roads, new_junction)
+    if approach is not None:
+        options = [o for o in options if o[0]["id"] == approach]
+    options = [o for o in options if o[1] - lead > 5.0]
+    if not options:
+        raise ValueError("No road leads into the new junction from far enough away for the start.")
+    path, cross, new_dir = max(options, key=lambda o: o[1])
+    angle = math.atan2(new_dir[1], new_dir[0]) - math.atan2(old_dir[1], old_dir[0])
+    mover = Mover(old_junction["centre"], new_junction["centre"], angle)
+    notes = [f"The car starts {lead:.0f} units before the new junction on road P{path['id']}."]
+    start_point = point_at_distance(path, cross - lead)
+    heading = direction_at(path, cross - lead)
+    new_grid = sg.place_start(grid, start_point, (heading[0], 0.0, heading[1]))
+
+    def snapped(p, lift):
+        target = mover.point(p)
+        hit = nearest_road(roads, target)
+        if hit is None or hit[2] > MATCH_DISTANCE:
+            return target
+        road = point_at_distance(hit[0], hit[1])
+        return (target[0], road[1] + lift, target[2])
+
+    pickups = tuple(replace(p, position=snapped(p.position, sg.PICKUP_HEIGHT)) for p in grid.pickups)
+    ramps = []
+    for ramp in grid.ramps:
+        target = mover.point(ramp.position)
+        facing = mover.direction((ramp.at[0], ramp.at[2]))
+        hit = nearest_road(roads, target, facing) or nearest_road(roads, target)
+        if hit is None:
+            notes.append("A ramp had no road nearby and was left out.")
+            continue
+        point = point_at_distance(hit[0], hit[1])
+        along = direction_at(hit[0], hit[1])
+        if along[0] * facing[0] + along[1] * facing[1] < 0:
+            along = (-along[0], -along[1])
+        ahead = point_at_distance(hit[0], hit[1] + 3.0)
+        rise = (ahead[1] - point[1]) / 3.0 if ahead else 0.0
+        ramps.append(sg.place_ramp(ramp, point, (along[0], rise, along[1])))
+    new_grid = replace(new_grid, pickups=pickups, ramps=tuple(ramps))
+
+    # Every road the waves use gets the road playing the same part at the new junction: the
+    # same angle to the car's approach and the same side, so a queue waiting on the right of
+    # the old junction waits on the right of the new one, as far from it as before.
+    lane_roads = {schedule.lane_path(lane) for wave in schedule.waves for lane in wave.lanes}
+    speed_roads = {schedule.sources[item.source].paths[item.slot] for wave in schedule.waves for item in wave.speeds}
+    used_roads = sorted(lane_roads | speed_roads)
+    old_dir_angle = math.atan2(old_dir[1], old_dir[0])
+    new_dir_angle = math.atan2(new_dir[1], new_dir[0])
+
+    def role(path, centre, base_angle):
+        hit = project(path, centre)
+        if hit is None or hit[1] > JUNCTION_REACH:
+            return None
+        along = hit[2]
+        angle = (math.atan2(along[1], along[0]) - base_angle + math.pi) % (2 * math.pi) - math.pi
+        point = point_at_distance(path, hit[0])
+        side = (point[0] - centre[0]) * -along[1] + (point[2] - centre[2]) * along[0]  # left/right of the centre
+        return hit[0], angle, side
+
+    new_roles = {}
+    for candidate in roads["paths"]:
+        found = role(candidate, new_junction["centre"], new_dir_angle)
+        if found is not None:
+            new_roles[candidate["id"]] = found
+    lane_map, dropped, taken = {}, [], set()
+    old_roles = {}
+    for old_id in used_roads:
+        if old_id in paths:
+            found = role(paths[old_id], old_junction["centre"], old_dir_angle)
+            if found is not None:
+                old_roles[old_id] = found
+            elif old_id in lane_roads:
+                dropped.append(old_id)  # a speed alone on a far road simply stays as it is
+    for old_id, (old_cross_at, angle, side) in sorted(old_roles.items(),
+                                                       key=lambda kv: (kv[0] not in lane_roads, abs(kv[1][2]))):
+        best = None
+        for new_id, (new_cross_at, new_angle, new_side) in new_roles.items():
+            if new_id in taken:
+                continue
+            turn = abs((new_angle - angle + math.pi) % (2 * math.pi) - math.pi)
+            if turn > ROLE_ANGLE:
+                continue
+            score = turn * 20.0 + abs(new_side - side)
+            if best is None or score < best[0]:
+                best = (score, new_id, new_cross_at - old_cross_at)
+        if best is None:
+            if old_id in lane_roads:
+                dropped.append(old_id)
+        else:
+            lane_map[old_id] = (best[1], best[2])
+            taken.add(best[1])
+    if dropped:
+        notes.append(f"Roads with no match at the new junction (their lanes were left out): "
+                     f"{', '.join('P%d' % p for p in dropped)}.")
+
+    by_path = {}
+    for source_index, source in enumerate(schedule.sources):
+        for slot, path_id in enumerate(source.paths):
+            by_path.setdefault(path_id, (source_index, slot))
+    waves, lost_vehicles = [], 0
+    for wave in schedule.waves:
+        lanes, used = [], set()
+        for lane in wave.lanes:
+            mapped = lane_map.get(schedule.lane_path(lane))
+            if mapped is None or mapped[0] not in by_path or by_path[mapped[0]] in used:
+                continue
+            new_id, offset = mapped
+            length = (paths[new_id].get("control_distances") or [0.0])[-1]
+            source, slot = by_path[new_id]
+            used.add((source, slot))
+            # Vehicles standing on the road keep their distance to the junction; one that would stand
+            # past either end of the new road is left out (stacking them would make them collide).
+            placed = [replace(v, distance=v.distance + offset) for v in lane.vehicles[:lane.initial]]
+            kept = [v for v in placed if 0.0 <= v.distance <= length]
+            lost_vehicles += len(placed) - len(kept)
+            timed = list(lane.vehicles[lane.initial:])
+            if not kept and not timed:
+                continue
+            lanes.append(replace(lane, source=source, slot=slot, initial=len(kept), vehicles=tuple(kept + timed),
+                                 entry=min(max(lane.entry + offset, 0.0), length)))
+        # Speeds of moved roads first (they win), then the speeds of every other road as they were.
+        moved, kept = [], []
+        for item in wave.speeds:
+            mapped = lane_map.get(schedule.sources[item.source].paths[item.slot])
+            if mapped and mapped[0] in by_path:
+                moved.append(replace(item, source=by_path[mapped[0]][0], slot=by_path[mapped[0]][1]))
+            else:
+                kept.append(item)
+        speeds, seen = [], set()
+        for item in moved + kept:
+            if (item.source, item.slot) not in seen:
+                seen.add((item.source, item.slot))
+                speeds.append(item)
+        waves.append(replace(wave, lanes=tuple(lanes), speeds=tuple(speeds)))
+    if lost_vehicles:
+        notes.append(f"{lost_vehicles} vehicles would stand past the end of their new road and were left out.")
+    return Plan(replace(schedule, waves=tuple(waves)), new_grid, lane_map, dropped, notes)

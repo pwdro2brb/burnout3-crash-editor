@@ -7,16 +7,20 @@ import struct
 import tkinter as tk
 from tkinter import ttk
 
+from tkinter import messagebox
+
 from editor import theme
+from resources import junctions as jn, relocate as rl
 from resources import start_grid as sg
 
 HELP = ("Where the car starts, the bonus pickups and the ramps of this event. Select a row, click "
         "\"Place on map\" and click a road: pickups float above it, the start and ramps face along "
-        "it (Flip turns them around). Pickups in grey do not appear in a normal Crash.")
+        "it (Flip turns them around). Pickups in grey do not appear in a normal Crash. \"Move the whole "
+        "level\" takes the start, pickups, ramps and traffic to another junction (green rings: no level there).")
 KIND_SHORT = ("B", "$", "$$", "$$$", "S", "x2", "x4", "G", "St")
 KIND_COLOURS = ("#2e86de", "#2a9d8f", "#2a9d8f", "#2a9d8f", "#5d6b7b", "#e9a03b", "#d1495b", "#8e5bd0", "#5d6b7b")
 MODE_NAMES = {1: "normal", 2: "A", 4: "B"}
-FAR_START = 100.0   # a start moved this far from the event's own glitched the map in a play test
+FAR_START = 100.0   # beyond this the event's traffic is probably far from the car
 PICK_RADIUS = 14    # pixels
 
 
@@ -39,17 +43,22 @@ class StartTab:
         self.view = None
         self._drag = None
         self._sources = {}
+        self._junctions = {}
+        self._junction_cache = {}
+        self.moved_to = None
         page = ttk.Frame(tabs, style="Card.TFrame", padding=12)
-        page.columnconfigure(0, weight=2)
-        page.columnconfigure(1, weight=5)
+        page.columnconfigure(0, weight=1)
         page.rowconfigure(1, weight=1)
         tabs.add(page, text="Start and pickups")
         self.page = page
         self.help = ttk.Label(page, text=HELP, style="CardMuted.TLabel", wraplength=900, justify="left")
-        self.help.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 8))
+        self.help.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         page.bind("<Configure>", lambda e: self.help.configure(wraplength=max(300, e.width - 30)))
-        left = ttk.Frame(page, style="Card.TFrame")
-        left.grid(row=1, column=0, sticky="nsew")
+        split = ttk.Panedwindow(page, orient="horizontal")  # drag the gap to resize list and map
+        split.grid(row=1, column=0, sticky="nsew")
+        self.split = split
+        left = ttk.Frame(split, style="Card.TFrame", padding=(0, 0, 8, 0))
+        split.add(left, weight=2)
         left.columnconfigure(0, weight=1)
         left.rowconfigure(0, weight=1)
         self.tree = ttk.Treeview(left, columns=("what", "modes", "where"), show="headings", selectmode="browse",
@@ -90,13 +99,20 @@ class StartTab:
         self.source.pack(side="left", padx=6)
         ttk.Button(copy_row, text="Copy", command=self.copy_from).pack(side="left")
         ttk.Button(copy_row, text="Undo all", command=self.reset).pack(side="left", padx=(6, 0))
+        move_row = ttk.Frame(left, style="Card.TFrame")
+        move_row.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        ttk.Label(move_row, text="Move the whole level to", style="Card.TLabel").pack(side="left")
+        self.junction = ttk.Combobox(move_row, state="readonly", width=30)
+        self.junction.pack(side="left", padx=6)
+        self.junction.bind("<<ComboboxSelected>>", lambda _e: self.draw())
+        ttk.Button(move_row, text="Move level", style="Accent.TButton", command=self.move_level).pack(side="left")
         self.summary = tk.StringVar()
         ttk.Label(left, textvariable=self.summary, style="CardMuted.TLabel", wraplength=420,
                   justify="left").grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
         self.warning = ttk.Label(left, text="", style="Warning.TLabel", wraplength=420, justify="left")
         self.warning.grid(row=5, column=0, columnspan=2, sticky="w", pady=(4, 0))
-        right = ttk.Frame(page, style="Card.TFrame")
-        right.grid(row=1, column=1, sticky="nsew", padx=(12, 0))
+        right = ttk.Frame(split, style="Card.TFrame", padding=(8, 0, 0, 0))
+        split.add(right, weight=5)
         right.columnconfigure(0, weight=1)
         right.rowconfigure(1, weight=1)
         bar = ttk.Frame(right, style="Card.TFrame")
@@ -120,6 +136,8 @@ class StartTab:
         self.event, self.track, self.initial = event, track, initial
         self.grid = grid if grid is not None else initial
         self.copied_from = copied_from
+        self.moved_to = None
+        self._before_move = None
         self.selected = ("start",) if self.grid is not None else None
         self.placing = False
         self.view = None
@@ -141,7 +159,43 @@ class StartTab:
                 options.append(label)
         self.source.configure(values=options)
         self.source.set(options[0] if options else "")
+        self._load_junctions()
         self.refresh()
+
+    def _load_junctions(self):
+        """The junctions of the track for "Move the whole level to", free ones first."""
+        self._junctions = {}
+        event, track = self.event, self.track
+        roads = getattr(self.window, "roads", None) or {}
+        if event is None or track is None or not roads.get("paths"):
+            self.junction.configure(values=())
+            self.junction.set("")
+            return
+        key = (event.track, id(roads))
+        if key not in self._junction_cache:
+            same_track = [e for e in self.window.events.values() if e.track == event.track]
+            try:
+                found = jn.find_junctions(roads)
+                spots = jn.event_spots(track, same_track)
+            except (ValueError, struct.error, KeyError):
+                found, spots = [], []
+            self._junction_cache[key] = (found, spots)
+        found, spots = self._junction_cache[key]
+        junctions = jn.mark_used([dict(j) for j in found], [s for s in spots if s[0] != event.key])
+        labels = []
+        for index, junction in sorted(enumerate(junctions), key=lambda kv: (bool(kv[1]["used_by"]),
+                                                                         -len(kv[1]["paths"]))):
+            if junction["used_by"]:
+                levels = ", ".join(str(self.window.numbers.get(k, "?")) for k in junction["used_by"])
+                label = f"J{index} · {len(junction['paths'])} roads · used by level {levels}"
+            else:
+                label = (f"J{index} · {len(junction['paths'])} roads · free, {junction['nearest']:.0f} units "
+                         "from other levels")
+            junction["label"] = f"J{index}"
+            self._junctions[label] = junction
+            labels.append(label)
+        self.junction.configure(values=labels)
+        self.junction.set(labels[0] if labels else "")
 
     def clear(self):
         self.load(None, None, None)
@@ -192,9 +246,16 @@ class StartTab:
                                                        f"{self.window.numbers.get(self.copied_from, '?')}"
                                                        if self.copied_from else ""))
         moved = math.dist(grid.position, self.initial.position) if self.initial is not None else 0.0
-        self.warning.configure(text=(
-            f"⚠ The start is {moved:.0f} units from this event's own start. In a play test a start that far "
-            "away loaded the car and the pickups, but the map around it glitched." if moved > FAR_START else ""))
+        if self.moved_to:
+            text = (f"⚠ The whole level was moved to {self.moved_to}, traffic included. The event's other "
+                    "tables stay at its old place (their purpose is unknown), so play it to check.")
+        elif moved > FAR_START:
+            text = (f"⚠ The start is {moved:.0f} units from this event's own start. The car and the pickups go "
+                    "there, but the traffic waves stay where they are: give the lanes near the new start some "
+                    "traffic (Traffic waves tab), or use Move level.")
+        else:
+            text = ""
+        self.warning.configure(text=text)
         self.draw()
 
     @staticmethod
@@ -337,16 +398,76 @@ class StartTab:
             self.window.status.set("Choose an event of the same track to copy from.")
             return
         key, theirs, distance = choice
+        name = self.source.get().split(" · ")
+        if not messagebox.askyesno(
+                "Copy start, pickups and ramps",
+                f"Replace this event's start, pickups and ramps with those of {' · '.join(name[:2])}?\n\n"
+                "The car will start there and the pickups will be that event's. The traffic waves do not "
+                "change. Undo all brings the original back.", parent=self.page):
+            return
         self.copied_from = key
         self.view = None
         self._set(theirs, f"Start, pickups and ramps copied from level {self.window.numbers.get(key, '?')} "
                           f"({distance:.0f} units away).")
+
+    def _own_junction(self):
+        """The junction the level is built around: the one nearest its pickups (or its start)."""
+        grid = self.grid
+        points = [p.position for p in grid.in_mode(sg.NORMAL_MODE)] or [p.position for p in grid.pickups] or [
+            grid.position]
+        centre = tuple(sum(p[i] for p in points) / len(points) for i in range(3))
+        junctions = list(self._junctions.values())
+        return min(junctions, key=lambda j: math.dist(j["centre"], centre)) if junctions else None
+
+    def move_level(self):
+        """Move the start, pickups, ramps and traffic waves to another junction of the track."""
+        window = self.window
+        target = self._junctions.get(self.junction.get())
+        if self.grid is None or target is None:
+            self.window.status.set("Choose a junction of this track first.")
+            return
+        if window.schedule is None:
+            self.window.status.set(window.wave_error or "This event's traffic waves cannot be edited.")
+            return
+        old = self._own_junction()
+        if old is None or math.dist(old["centre"], target["centre"]) < 1.0:
+            self.window.status.set("The level is already at that junction.")
+            return
+        try:
+            plan = rl.relocate(window.schedule, self.grid, window.roads, old, target)
+        except ValueError as exc:
+            self.window.status.set(str(exc))
+            return
+        before = sum(len(l.vehicles) for w in window.schedule.waves for l in w.lanes)
+        after = sum(len(l.vehicles) for w in plan.schedule.waves for l in w.lanes)
+        summary = (f"Move the level from {old['label']} to {target['label']}?\n\n" + "\n".join(plan.notes) +
+                   f"\n{after} of {before} vehicles keep their place around the junction. The other tables of the "
+                   "event stay where they were (their purpose is unknown), so this is experimental: play it.")
+        if not messagebox.askyesno("Move the whole level", summary, parent=self.page):
+            return
+        previous = self.grid
+        schedule_before = window.schedule
+        self.grid = plan.grid  # first, so the waves map draws the new start
+        if not window.commit_schedule(plan.schedule, "w0", f"Level moved to {target['label']}: {after} of "
+                                                           f"{before} vehicles kept. Build an ISO copy to play it."):
+            self.grid = previous
+            return
+        self.view = None
+        self.moved_to = target["label"]
+        if self._before_move is None:
+            self._before_move = schedule_before
+        self.refresh()
 
     def reset(self):
         if self.initial is None:
             return
         self.copied_from = None
         self.view = None
+        if self.moved_to and self._before_move is not None:
+            # The move also changed the waves: put them back as they were before it.
+            self.window.commit_schedule(self._before_move, "w0", "Traffic waves are back to before the move.")
+        self.moved_to = None
+        self._before_move = None
         self._set(self.initial, "Start, pickups and ramps are back to the original.")
 
     # --- map --------------------------------------------------------------------
@@ -391,6 +512,14 @@ class StartTab:
             if len(coords) >= 4:
                 c.create_line(*coords, fill="#c3ccd6", width=1)
         grid = self.grid
+        chosen = self._junctions.get(self.junction.get())
+        for junction in self._junctions.values():
+            x, y = project(junction["centre"])
+            colour = "#c3ccd6" if junction["used_by"] else theme.PALETTE["ok"]
+            width = 3 if junction is chosen else 1.5
+            c.create_oval(x - 11, y - 11, x + 11, y + 11, outline=colour, width=width, tags=("junction",))
+            c.create_text(x + 13, y - 11, anchor="w", text=junction["label"], fill=colour,
+                          font=(theme.FAMILY, 8, "bold"), tags=("junction",))
         selected = self._iid(self.selected)
         for index, ramp in enumerate(grid.ramps):
             x, y = project(ramp.position)
@@ -430,7 +559,8 @@ class StartTab:
         c.create_text(x0 + 10, y0 + 10, anchor="nw", text="START", fill=theme.PALETTE["danger"],
                       font=(theme.FAMILY, 9, "bold"), tags=("item", "start"))
         c.create_text(8, 8, anchor="nw", fill=theme.PALETTE["muted"], font=(theme.FAMILY, 8),
-                      text="red arrow: start   circles: pickups (grey: not in a normal Crash)   triangles: ramps")
+                      text="red arrow: start   circles: pickups (grey: not in a normal Crash)   triangles: ramps"
+                           "   rings: junctions (green: no level there)")
         marker = min(80, c.winfo_width() / 4)
         c.create_line(10, c.winfo_height() - 12, 10 + marker, c.winfo_height() - 12, fill=theme.PALETTE["muted"])
         c.create_text(10, c.winfo_height() - 16, anchor="sw", fill=theme.PALETTE["muted"], font=(theme.FAMILY, 8),

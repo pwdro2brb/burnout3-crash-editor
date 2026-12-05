@@ -284,6 +284,35 @@ class LaneSpeedTests(unittest.TestCase):
         self.assertEqual(tw.waves_from_dict(data, self.schedule).waves[1].speeds, self.schedule.waves[1].speeds)
 
 
+class PasteWaveTests(unittest.TestCase):
+    """A copied wave is matched to another event's traffic sources by road path."""
+
+    def test_lanes_and_speeds_follow_the_road_paths(self):
+        from editor.native_events_ui import paste_wave
+        source = tw.read_waves(make_bgd(), EVENT)
+        wave = source.waves[1]
+        clip = dict(track="EU_C3_V1", title="Example", number=2, wave=wave,
+                    lane_paths=[source.lane_path(l) for l in wave.lanes],
+                    speed_paths=[source.sources[i.source].paths[i.slot] for i in wave.speeds],
+                    models=dict(source.models))
+        # The other event numbers its sources the other way round and does not load COMPCAR12.
+        swapped = replace(source, sources=tuple(reversed(source.sources)),
+                          models={k: v for k, v in source.models.items() if k != "COMPCAR12"})
+        pasted, notes = paste_wave(swapped, clip, "EU_C3_V1")
+        for lane, path in zip(pasted.lanes, clip["lane_paths"]):
+            self.assertEqual(swapped.lane_path(lane), path)
+        for item, path in zip(pasted.speeds, clip["speed_paths"]):
+            self.assertEqual(swapped.sources[item.source].paths[item.slot], path)
+        self.assertEqual(pasted.start, swapped.waves[-1].start + 5.0)
+        self.assertNotIn("COMPCAR12", {v.model for l in pasted.lanes for v in l.vehicles})
+        self.assertIn("COMPCAR12", notes[0])
+        with self.assertRaisesRegex(ValueError, "same track"):
+            paste_wave(swapped, clip, "US_C2_V1")
+        lonely = replace(swapped, sources=swapped.sources[:1])
+        with self.assertRaisesRegex(ValueError, "no free traffic source"):
+            paste_wave(lonely, clip, "EU_C3_V1")
+
+
 class WaveExportTests(unittest.TestCase):
     """The waves edit travels through the same verified export path as goals and models."""
 
