@@ -22,8 +22,8 @@ relocates its two offsets at `+0x3E0` and `+0x3E4` (`FUN_003a20e0`).
 | --- | --- | --- |
 | `+0x000…+0x1DF` | six 0x50-byte transforms (3×4 rotation, position, value `0x25`) | **Start grid.** The player's car sits exactly on transform 0 (-2680.9, -27.5, 754.9) before GO. |
 | `+0x1E0…+0x25F` | four 0x20-byte entries: position, a float (13–20), a direction; one pair next to the start, one near the queue of lane P20 | unknown |
-| `+0x3E0` → list | 13 entries of 0x20 bytes: position, then a code such as `0x700…0x703`, `0x604…0x607`, `0x204…0x206`, `0x408`, `0x200` (count at `+0x3F8`) | **Preview camera route** (see below); the codes are not decoded |
-| `+0x3E4` → list | empty in Grand Slam (count at `+0x3F4`) | unknown |
+| `+0x3E0` → list | 13 entries of 0x20 bytes: position, then a code such as `0x700…0x703`, `0x604…0x607`, `0x204…0x206`, `0x408`, `0x200` (count at `+0x3F8`) | **The pickups** ([event structure](event-structure.md#pickups-and-ramps)): low byte = kind, second byte = Crash modes |
+| `+0x3E4` → list | empty in Grand Slam (count at `+0x3FC`) | **The ramps** |
 
 ## The preview fly-by
 
@@ -42,8 +42,10 @@ Observed in an isolated PCSX2 copy, sampling the camera position 20 times per se
 - The flag then returns to 0 and the camera waits, static, behind the car on the start
   grid: the screen before the countdown.
 
-So the list at `+0x3E0` is the route the preview camera follows. What the high byte of
-each code means (7, 6, 2, 4: pause, look-at, speed?) is still open.
+So the preview camera tours the pickups of the list at `+0x3E0`. That list turned out
+to be the event's **pickups** (the low byte of each code is the kind, the high byte the
+Crash modes that show it; see [event structure](event-structure.md#pickups-and-ramps)),
+so moving pickups also changes where the preview flies.
 
 ## The crash (impact) camera
 

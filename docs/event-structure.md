@@ -73,14 +73,43 @@ The event list shows the same information in the **Same start as** column.
 | --- | --- |
 | `+0x000` | transform 0: the player's car. Four rows of 16 bytes: right, up, **at** (the way the car faces), position |
 | `+0x050` … `+0x190` | transforms 1–5 (0x50 bytes each); in Crash events all five sit about 6 units behind the car (probably the start slots of the race modes) |
-| `+0x1E0` | four 0x20-byte entries (point + a float of 13 to 20, then a direction): two next to the start, two near a far traffic queue; unknown |
-| `+0x3E0`, `+0x3E4` | offsets of the preview route (`0x400` and `0x560`–`0x600`), counted from the start of resource 0 |
-| `+0x400` | preview camera route ([event cameras](event-cameras.md)) |
+| `+0x1E0`, `+0x200` | two 0x20-byte entries (point + a float of 13 to 20, then a direction), count at `+0x3EC` (2 everywhere); unknown |
+| `+0x220`, `+0x240` | two more of the same kind, count at `+0x3F0` (2 everywhere); unknown |
+| `+0x260` | room for 12 more entries, count at `+0x3F4` (0 in every event) |
+| `+0x3E0` | offset of the **pickup list** (always `0x400`); count at `+0x3F8` (11 to 16) |
+| `+0x3E4` | offset of the **ramp list**, right after the pickups; count at `+0x3FC` (0 to 3) |
+| `+0x3E8` | 5 in every event; unknown |
+| `+0x400` | pickups, 0x20 bytes each: position, a zero, then a code |
+| after them | ramps, 0x50 bytes each: a transform (right, up, at, position) and a variant (0–3) |
 
 `FUN_003a20e0` adds the load address to `+0x3E0` and `+0x3E4` only (in a Grand Slam
 savestate both are exactly 0x1AD9080 higher than in the file, the address where resource
 0 sits). Everything else is plain values, so resource 0 can be copied whole from one
 event to another event of the same track.
+
+### Pickups and ramps
+
+The event loader (`FUN_0014f050`) reads both lists:
+
+- **Pickups.** The low byte of a pickup's code picks its model from a table of nine
+  names at `0x488080`: `pickup_boost`, `pickup_score01`, `pickup_score02`,
+  `pickup_score03`, `pickup_multiplier_skull`, `pickup_multiplierx2`,
+  `pickup_multiplierx4`, `pickup_gamebreaker`, `pickup_stealer` (kinds 0 to 8). The
+  second byte is a mask of Crash modes: the loader creates the pickup in a normal Crash
+  when bit 1 is set, and in two other modes (read from the game's mode object) when bit
+  2 or bit 4 is set. In a normal Crash session of Grand Slam exactly its five pickups
+  with bit 1 (boost, three cash, x2) had render data in RAM, and the replay after the
+  crash showed the gold x2 sign where the list puts it. Most events have 8 pickups in a
+  normal Crash (boost, three cash, skull, x2, x4, gamebreaker); every pickup floats about
+  1.8 units above the road.
+- **Ramps.** The second list is loaded with the model `ramp`. 55 events have one to
+  three; they stand on the road (height 0 above its centre) and face along it,
+  tilted with its slope (−11° to +18°).
+- **Limits.** The loader's state keeps 20 pickup objects and 5 ramp objects, and both
+  lists must fit in the 0x800 bytes of resource 0.
+
+The preview fly-by flies over the pickups: the "route" the camera research saw is this
+list, so the preview follows moved pickups.
 
 The car faces the **at** row: in a recorded Grand Slam run the car moved off the start
 exactly along it (dot product 1.000), and in all 100 events it follows the nearest road
@@ -96,11 +125,18 @@ the event on its own after the crash):
   second run it then fell through the ground. A restart does not load the track around
   a far new spot; whether a load from the menu does is what the test ISO answers.
 
-`resources/event_places.py` has `start_transform` (read), `copy_start_grid` (copy
-resource 0 from another event of the same track) and `move_start` (new position, and
-optionally a new heading). The test ISO `outputs/Start test - levels 8 and 12.iso` uses
-them: Grand Slam (level 8) gets Get Bent's whole start grid, and Get Bent (level 12)
-starts 30 units further back.
+**Play test** (`Start test - levels 8 and 12.iso`, played from the menu): Get Bent
+(level 12), with its start 30 units further back, worked. Grand Slam (level 8), with
+Get Bent's whole resource 0, started the car at Get Bent's place with Grand Slam's
+traffic and showed **Get Bent's pickups** (multipliers), but the map glitched there.
+Something outside resource 0 still ties an event to its own place: the event
+descriptors of the two events differ only in the player's car, the key, the goals and
+the resource offsets, and the per-event number at STAGEHED `+0x3C0` is a sequence
+(184 to 192 on that track), not a place. This is open question U-0005.
+
+`resources/start_grid.py` reads and writes the start, the pickups and the ramps, places
+them on a road and copies a whole resource 0 from another event of the same track; the
+**Start and pickups** tab of the editor uses it.
 
 ## What a new level needs
 
@@ -109,18 +145,16 @@ slot keeps its name in the menus). With what is known now:
 
 - **New level at a place the game uses.** Pick an event on that track and change its
   traffic with the Traffic waves tab: every lane of the track is available, including
-  the lanes other events use. To also *start* where another event starts, copy the start
-  grid (resource 0) from that event (`copy_start_grid`; editor button once the start test
-  ISO is confirmed in a play test).
-- **New level at a place no event uses.** Same track, new start grid (position and
-  heading of the car), a new preview camera route, and traffic on the lanes there. This
-  works only where the track's traffic paths (resource 2) exist; the editor already
-  shows them all on the map.
-- **Still unknown** (open questions in the ledger): what resource 3 holds; what the
-  four entries at resource 0 `+0x1E0` are (two next to the start, two near a far
-  traffic queue); whether a start moved far away gives a playable level when the event
-  is loaded from the menu (the start test ISO answers it); and how the results tally
-  camera picks its route.
+  the lanes other events use. Move the start along its road and place the pickups and
+  ramps in the **Start and pickups** tab. Copying another event's whole start grid
+  works for the car and its pickups, but a start far from the event's own place
+  glitches the map (open question U-0005).
+- **New level at a place no event uses.** Same track, a new start, pickups and ramps
+  placed there (the preview flies over the pickups), and traffic on the lanes there,
+  as far as the map glitch above allows.
+- **Still unknown** (open questions in the ledger): what keeps the map tied to the
+  event's own place; what resource 3 holds; what the four entries at resource 0
+  `+0x1E0` are; and how the results tally camera picks its route.
 
 ## The crash cameras
 

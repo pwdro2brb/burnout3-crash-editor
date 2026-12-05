@@ -13,6 +13,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from editor import theme
 from editor.catalog import traffic_catalog
+from editor.start_tab import StartTab
 from resources.crash_events import bgd_path, load_crash_events
 from resources.event_places import level_numbers, places, start_transform
 from resources.model_swap import (
@@ -23,6 +24,7 @@ from resources.native_edit import export_resources, prepare_changes, prepare_man
 from resources.native_iso import export_iso
 from resources.native_roads import point_at_distance, read_roads
 from resources.native_traffic import read_groups
+from resources.start_grid import read_grid
 from resources.traffic_waves import (
     DENSITY_CRASH, DENSITY_WARNING, TRAILER_GROUP, TRAM_GROUP, TRUCK_TYPE, TYPE_NAMES, TrafficWave, WaveLane,
     WaveVehicle, density_warning, lane_speed, loaded_models, read_waves, vehicle_total, vehicle_type_for,
@@ -128,6 +130,7 @@ class NativeEventsWindow(tk.Toplevel):
         self.tabs = tabs
         self.build_waves_tab(tabs)
         self.build_models_tab(tabs)
+        self.start_tab = StartTab(self, tabs)
         maps = ttk.Frame(tabs, style="Card.TFrame", padding=10)
         tabs.add(maps, text="Track paths")
         self.map_info = tk.StringVar()
@@ -1363,7 +1366,7 @@ class NativeEventsWindow(tk.Toplevel):
             else:
                 wanted = [self.schedule.lane_path(l) for l in lanes]
         points = [p for pid in wanted if 0 <= pid < len(paths) for p in paths[pid]["center"]]
-        start = getattr(self, "start", None)
+        start = self._current_start()
         if points and start and lane_index is None and self.map_focus != "candidate":
             points.append(list(start[0]))  # a whole wave is framed with the player's start
         return points or [p for path in paths for p in path["center"]]
@@ -1601,9 +1604,16 @@ class NativeEventsWindow(tk.Toplevel):
         c.create_text(10, c.winfo_height() - 16, anchor="sw", fill=theme.PALETTE["muted"], font=(theme.FAMILY, 8),
                       text=f"{marker / scale:.0f} units")
 
+    def _current_start(self):
+        """(position, forward) of the draft start, or of the start on disk."""
+        tab = getattr(self, "start_tab", None)
+        if tab is not None and tab.grid is not None and tab.event is self.event:
+            return tab.grid.position, tab.grid.at
+        return getattr(self, "start", None)
+
     def _draw_start(self, c, project):
         """The player's car at the start: an arrow pointing where it drives, and a label."""
-        start = getattr(self, "start", None)
+        start = self._current_start()
         if not start:
             return
         position, forward = start
@@ -1750,8 +1760,9 @@ class NativeEventsWindow(tk.Toplevel):
             self.clear_event()
 
     def get_draft(self):
+        grid, grid_from = self.start_tab.draft()
         return (self.orders, tuple(entry.get() for entry in self.fields), self.crash_count.get(), self.schedule,
-                self.swaps, self.additions)
+                self.swaps, self.additions, grid, grid_from)
 
     def remember_draft(self):
         if self.event:
@@ -1769,6 +1780,7 @@ class NativeEventsWindow(tk.Toplevel):
         self.additions = ()
         self.track_draft = None
         self.start = None
+        self.start_tab.clear()
         self.map_view = None
         self.picking_lane = False
         self.lane_choices = {}
@@ -1818,11 +1830,17 @@ class NativeEventsWindow(tk.Toplevel):
             self.start = start_transform(data, event.bgd_stage_offset)
         except (ValueError, struct.error):
             self.start = None
+        try:
+            grid = read_grid(data, event.bgd_stage_offset)
+        except (ValueError, struct.error):
+            grid = None
         wrecks = event.crashbreaker_wrecks
         self.initial = (orders, tuple(format(n, ".9g") for n in event.thresholds),
-                        str(wrecks) if wrecks is not None else "", waves, (), ())
+                        str(wrecks) if wrecks is not None else "", waves, (), (), grid, None)
         self.initials[event.key] = (event, self.initial)
-        self.orders, fields, count, self.schedule, self.swaps, self.additions = self.drafts.get(event.key, self.initial)
+        (self.orders, fields, count, self.schedule, self.swaps, self.additions,
+         draft_grid, grid_from) = self.drafts.get(event.key, self.initial)
+        self.start_tab.load(event, data, grid, draft_grid, grid_from)
         try:
             self._rebuild_draft()
         except ValueError as exc:
@@ -1897,7 +1915,7 @@ class NativeEventsWindow(tk.Toplevel):
 
     def _export_plan(self, event, draft, initial, track_draft=None):
         """(orders, goals, prepare_changes options) for one event's draft, or None if unchanged."""
-        orders, fields, count, schedule, swaps, additions = draft
+        orders, fields, count, schedule, swaps, additions, grid, grid_from = draft
         title = event.title.strip()
         try:
             goals = tuple(map(int, fields)) if fields != initial[1] else None
@@ -1921,8 +1939,9 @@ class NativeEventsWindow(tk.Toplevel):
                     track_draft = add_models(track_draft, event.event_offset, additions)
             base = read_waves(track_draft, event.event_offset)
         waves = schedule if schedule is not None and base is not None and schedule.waves != base.waves else None
+        grid_changed = grid is not None and (grid != initial[6] or grid_from is not None)
         if (goals is None and wrecks is None and orders == initial[0] and waves is None
-                and not swaps and not additions):
+                and not swaps and not additions and not grid_changed):
             return None
         options = {"expected_orders": initial[0], "crashbreaker_wrecks": wrecks}
         if waves is not None:
@@ -1931,6 +1950,10 @@ class NativeEventsWindow(tk.Toplevel):
             options["model_swaps"] = dict(swaps)
         if additions:
             options["model_additions"] = list(additions)
+        if grid_changed:
+            options.update(start_grid=grid, expected_start_grid=initial[6])
+            if grid_from is not None:
+                options["start_grid_from"] = self.events[grid_from]
         return orders, goals, options
 
     def export(self, to_iso):
@@ -1965,7 +1988,8 @@ class NativeEventsWindow(tk.Toplevel):
             elif plan is None:
                 return
         if not jobs:
-            self.status.set("Change a model, a goal, the Crashbreaker wrecks or a traffic wave first.")
+            self.status.set("Change a model, a goal, the Crashbreaker wrecks, a traffic wave or the start "
+                            "and pickups first.")
             return
         if to_iso:
             source = filedialog.askopenfilename(parent=self, title="Select the ISO that matches the extraction",
