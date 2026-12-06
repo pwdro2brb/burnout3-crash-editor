@@ -14,7 +14,10 @@ default name, the window opens the catalogue automatically.
    loaded; this edits the order of the event's model list. The scripted traffic names
    its models directly, so the order probably does not change which vehicles appear
    (see [traffic waves](traffic-waves.md)).
-3. Set the gold, silver and bronze dollar goals as whole numbers in decreasing order.
+3. Set the gold, silver and bronze dollar goals as whole numbers in decreasing order,
+   at most $999,999 each: the game writes each goal into a 10-character text, so
+   `$1,000,000` runs into the next medal's text (a gold of 1,400,000 showed as
+   `$1,400,000$850,000`).
    **Wrecks to unlock the Crashbreaker** sets how many vehicles must crash to unlock
    the explosion; the editor accepts 6 to 15, the range used by the original events.
    The goals are read only in the two events where the game's own tables disagree.

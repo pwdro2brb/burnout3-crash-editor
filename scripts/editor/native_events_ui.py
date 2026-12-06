@@ -38,7 +38,6 @@ LANE_COLOURS = theme.LANE_COLOURS
 EMPTY_HINT = ("Select a wave, a lane or a vehicle in the list on the left. "
               "Tip: select a lane and use \"Add several\" to fill it quickly.")
 KMH_PER_SPEED_UNIT = 1.609344  # the game's speed values read as miles per hour (nominal)
-HIGHEST_ORIGINAL_GOAL = 850_000  # T-boned's gold; no original goal has seven digits
 MAP_HEIGHT_SCALE = 2.0  # the 3D lane map stretches heights so slopes and bridges stand out
 NOT_LOADED = " — not loaded yet"
 PLAY_NOTE = ("To test it, start THIS new ISO in PCSX2 (System → Boot ISO) and enter the event from the "
@@ -238,9 +237,9 @@ class NativeEventsWindow(tk.Toplevel):
                 pass
         big = [v for v in values if v >= 1_000_000]
         self.goal_note.set(
-            f"⚠ No original level has a goal of a million or more (the highest is {HIGHEST_ORIGINAL_GOAL:,}). "
-            "With a gold of 1,400,000 the in-game display showed two numbers, so keep goals below "
-            "1,000,000 unless you want to test it." if big else "")
+            "⚠ Goals can be at most 999,999: the game writes each medal's goal into a 10-character text, so "
+            "$1,000,000 or more runs into the next medal (a gold of 1,400,000 showed as $1,400,000$850,000). "
+            "The export refuses it." if big else "")
 
     def _trams(self):
         """Models that use a slot besides the six lists: header models (trams, TSPC) and scheduled trams."""

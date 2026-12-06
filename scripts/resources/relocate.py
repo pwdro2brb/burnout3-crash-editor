@@ -6,8 +6,14 @@ junction (turned with the approach road), and every traffic lane is moved onto t
 road that takes its place at the new junction, with the same distances to the
 junction, entry points, release times and lane speeds.
 
+The car must also drive towards higher streaming section numbers (resources/stream_sections.py),
+as in every original event: behind the start the game puts a red barrier, so a level whose
+junction lies only in lower sections meets the barrier in front of the car. With the track's
+sections, only roads from which the junction and the pickups are ahead in section order, and
+the drive to the junction goes through consecutive sections, are used.
+
 What stays where it was: the event block's other tables (+0x9C points, the 0x48-byte
-per-wave records, +0xAC) and resource 0's +0x1E0 entries, whose purpose is unknown.
+per-wave records, +0xAC) and resource 0's race gates at +0x1E0.
 """
 from __future__ import annotations
 
@@ -15,7 +21,14 @@ from dataclasses import dataclass, replace
 import math
 
 from resources import start_grid as sg
+from resources import stream_sections as ss
 from resources.native_roads import point_at_distance
+
+BARRIER = ("No road into this junction (from far enough for the start) runs the way the original levels do: "
+           "from each, the junction lies behind the start's streaming section, where the game's red barrier "
+           "would stand between the car and the junction, or the road skips streaming sections. Choose another "
+           "junction.")
+AGAINST = "the drive would run against the track's streaming sections (the game's red barrier) or skip some"
 
 MATCH_DISTANCE = 30.0   # a lane must land within this many units of a road at the new junction
 MATCH_COS = 0.7         # and run within ~45 degrees of that road's direction
@@ -110,13 +123,8 @@ def nearest_road(roads, point, direction=None, *, exclude=()):
     return best
 
 
-def relocate(schedule, grid, roads, old_junction, new_junction, approach=None) -> Plan:
-    """Plan of the level moved from ``old_junction`` to ``new_junction`` (junctions from find_junctions).
-
-    ``approach`` is the path id the car drives along into the new junction; by default
-    the path through it with the longest road before the junction.
-    """
-    paths = {p["id"]: p for p in roads["paths"]}
+def _lead(roads, grid, old_junction):
+    """How far the car drives from its start to the old junction, and the road's direction there."""
     old_hit = nearest_road(roads, grid.position, (grid.at[0], grid.at[2]))
     if old_hit is None:
         raise ValueError("The car's start is not on a known road.")
@@ -125,20 +133,83 @@ def relocate(schedule, grid, roads, old_junction, new_junction, approach=None) -
     lead = old_cross[0] - start_distance       # how far the car drives to reach the junction
     if lead <= 0:
         lead = math.dist(grid.position, old_junction["centre"])
-    old_dir = direction_at(old_path, old_cross[0])
+    return lead, direction_at(old_path, old_cross[0])
+
+
+def _mover(option, old_dir, old_junction, new_junction):
+    new_dir = option[2]
+    angle = math.atan2(new_dir[1], new_dir[0]) - math.atan2(old_dir[1], old_dir[0])
+    return Mover(old_junction["centre"], new_junction["centre"], angle)
+
+
+def _reaches(sections, grid, option, lead, mover) -> bool:
+    """Whether, starting on ``option``, the drive to the junction and the pickups lie in the start's section or
+    after it, and the drive goes through consecutive sections, as in every original event."""
+    path, cross, _ = option
+    steps = max(1, int(lead // 10.0))
+    drive = [point_at_distance(path, cross - lead * (1.0 - k / steps)) for k in range(steps + 1)]
+    pickups = [mover.point(p.position) for p in grid.pickups]
+    start_section = ss.nearest_section(sections, drive[0])
+    return not ss.out_of_reach(sections, start_section, drive + pickups) and not ss.skips(sections, start_section,
+                                                                                          drive)
+
+
+def entry_roads(grid, roads, old_junction, new_junction, sections=None) -> list[tuple[int, float, bool]]:
+    """(path id, length before the junction, reaches) of each road the car can start on to drive into ``new_junction``.
+
+    ``reaches`` is False when, from that road, the junction or a pickup would lie behind the
+    start's streaming section or the drive would skip sections (always True without ``sections``).
+    """
+    lead, old_dir = _lead(roads, grid, old_junction)
+    result = []
+    for option in approaches(roads, new_junction):
+        if option[1] - lead > 5.0:
+            ok = not sections or _reaches(sections, grid, option, lead,
+                                          _mover(option, old_dir, old_junction, new_junction))
+            result.append((option[0]["id"], option[1], ok))
+    return result
+
+
+def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, sections=None) -> Plan:
+    """Plan of the level moved from ``old_junction`` to ``new_junction`` (junctions from find_junctions).
+
+    ``approach`` is the path id the car drives along into the new junction; by default
+    the path through it with the longest road before the junction. ``sections`` (the
+    track's streaming sections) give the start its new section, without which the game
+    loads the old area and the car falls through an empty map; with them only roads from
+    which the junction lies ahead in section order, through consecutive sections, are used
+    (see the module notes).
+    """
+    paths = {p["id"]: p for p in roads["paths"]}
+    lead, old_dir = _lead(roads, grid, old_junction)
     options = approaches(roads, new_junction)
     if approach is not None:
         options = [o for o in options if o[0]["id"] == approach]
     options = [o for o in options if o[1] - lead > 5.0]
     if not options:
         raise ValueError("No road leads into the new junction from far enough away for the start.")
+    against = []
+    if sections:
+        reaching = [o for o in options
+                    if _reaches(sections, grid, o, lead, _mover(o, old_dir, old_junction, new_junction))]
+        if not reaching:
+            raise ValueError(BARRIER)
+        longest = max(r[1] for r in reaching)
+        against = [o for o in options if all(o is not r for r in reaching) and o[1] > longest]
+        options = reaching
     path, cross, new_dir = max(options, key=lambda o: o[1])
-    angle = math.atan2(new_dir[1], new_dir[0]) - math.atan2(old_dir[1], old_dir[0])
-    mover = Mover(old_junction["centre"], new_junction["centre"], angle)
+    mover = _mover((path, cross, new_dir), old_dir, old_junction, new_junction)
     notes = [f"The car starts {lead:.0f} units before the new junction on road P{path['id']}."]
+    if against:
+        notes.append("Not used: " + ", ".join(f"P{o[0]['id']}" for o in against) + f" (from there {AGAINST}).")
     start_point = point_at_distance(path, cross - lead)
     heading = direction_at(path, cross - lead)
-    new_grid = sg.place_start(grid, start_point, (heading[0], 0.0, heading[1]))
+    new_grid = sg.place_start(grid, start_point, (heading[0], 0.0, heading[1]), sections)
+    if sections:
+        notes.append(f"The start's streaming section changes from {grid.section} to {new_grid.section}.")
+    else:
+        notes.append("Warning: without the track's STREAMED.DAT the start keeps its old streaming section, "
+                     "so the game would not load the map at the new place.")
 
     def snapped(p, lift):
         target = mover.point(p)

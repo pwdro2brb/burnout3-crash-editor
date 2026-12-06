@@ -19,9 +19,13 @@ Evidence (USA disc, all 100 Crash events; see docs/event-structure.md):
 * The loader keeps room for 20 pickups and 5 ramps (object arrays at +0x000
   and +0x140 of its state), and the lists must stay inside the 0x800 bytes.
 
-When the user copied Get Bent's resource 0 into Grand Slam, the game started the
-car at Get Bent's place and showed Get Bent's pickups (multipliers), but the map
-glitched there: something outside resource 0 still ties the event to its own place.
+Each start transform also holds, at +0x40, the streaming section the car starts in
+(resources/stream_sections.py): the game loads the map around that section. Moving
+the start into another section without changing it leaves the car above an empty map,
+which is what a play test of levels moved to new junctions showed. ``section`` is that
+number; writing a grid moves transforms 1-5 along with transform 0 (in every event the
+five share one point, 5 to 29 units from the car) and, when the start changes section,
+writes the new section into all six.
 """
 from __future__ import annotations
 
@@ -32,6 +36,7 @@ import struct
 from resources.event_places import event_resources
 
 GRID_SIZE = 0x800
+TRANSFORMS, TRANSFORM_SIZE, SECTION = 6, 0x50, 0x40
 LIST_BEGIN, LIST_END = 0x3E0, 0x3E4
 PICKUP_COUNT, RAMP_COUNT = 0x3F8, 0x3FC
 FIRST_PICKUP = 0x400
@@ -79,6 +84,7 @@ class StartGrid:
     position: Vector
     pickups: tuple[Pickup, ...] = ()
     ramps: tuple[Ramp, ...] = field(default_factory=tuple)
+    section: int = 0
 
     def in_mode(self, mode: int = NORMAL_MODE) -> tuple[Pickup, ...]:
         return tuple(p for p in self.pickups if p.modes & mode)
@@ -114,7 +120,8 @@ def read_grid(data: bytes, descriptor: int) -> StartGrid:
         entry = end + k * RAMP_SIZE
         ramp_list.append(Ramp(_vec(r, entry), _vec(r, entry + 0x10), _vec(r, entry + 0x20), _vec(r, entry + 0x30),
                               struct.unpack_from("<I", r, entry + 0x40)[0]))
-    return StartGrid(_vec(r, 0x00), _vec(r, 0x10), _vec(r, 0x20), _vec(r, 0x30), tuple(pickups), tuple(ramp_list))
+    return StartGrid(_vec(r, 0x00), _vec(r, 0x10), _vec(r, 0x20), _vec(r, 0x30), tuple(pickups), tuple(ramp_list),
+                     struct.unpack_from("<I", r, SECTION)[0])
 
 
 def _finite(vector, what):
@@ -127,6 +134,8 @@ def validate(grid: StartGrid) -> None:
         _finite(vector, what)
     if not 0.5 < math.sqrt(sum(v * v for v in grid.at)) < 2.0:
         raise ValueError("The start direction is not a valid vector.")
+    if not isinstance(grid.section, int) or not 0 <= grid.section < 256:
+        raise ValueError("The start's streaming section must be a number from 0 to 255.")
     for pickup in grid.pickups:
         _finite(pickup.position, "pickup position")
         if not 0 <= pickup.kind < len(KINDS):
@@ -154,9 +163,36 @@ def write_grid(data: bytes, descriptor: int, grid: StartGrid) -> bytes:
     size, offset = _resource(data, descriptor)
     result = bytearray(data)
     base = offset
+    old = read_grid(data, descriptor)
     for row, vector in enumerate((grid.right, grid.up, grid.at, grid.position)):
         struct.pack_into("<3f", result, base + row * 0x10, *vector)
-    old = read_grid(data, descriptor)
+    if (old.right, old.at, old.position) != (grid.right, grid.at, grid.position):
+        # Transforms 1-5 keep their place relative to transform 0 (turned about the vertical).
+        old_angle = math.atan2(old.at[0], old.at[2])
+        turn = math.atan2(grid.at[0], grid.at[2]) - old_angle
+        cos_t, sin_t = math.cos(turn), math.sin(turn)
+
+        def moved(vector, translate):
+            x, y, z = vector
+            if translate:
+                x, z = x - old.position[0], z - old.position[2]
+            x, z = x * cos_t + z * sin_t, -x * sin_t + z * cos_t
+            if translate:
+                x, z, y = x + grid.position[0], z + grid.position[2], y - old.position[1] + grid.position[1]
+            return x, y, z
+
+        for k in range(1, TRANSFORMS):
+            entry = base + k * TRANSFORM_SIZE
+            rows = [struct.unpack_from("<3f", data, entry + row * 0x10) for row in range(4)]
+            for row in range(3):
+                struct.pack_into("<3f", result, entry + row * 0x10, *moved(rows[row], False))
+            struct.pack_into("<3f", result, entry + 0x30, *moved(rows[3], True))
+    if grid.section != old.section:
+        # Each transform holds the section of its own spot (Danger Zone's back slots sit in the
+        # neighbouring section); a moved start gets its new section in all six, all in the
+        # streamed window around it.
+        for k in range(TRANSFORMS):
+            struct.pack_into("<I", result, base + k * TRANSFORM_SIZE + SECTION, grid.section)
     old_end = FIRST_PICKUP + len(old.pickups) * PICKUP_SIZE + len(old.ramps) * RAMP_SIZE
     new_end = FIRST_PICKUP + len(grid.pickups) * PICKUP_SIZE + len(grid.ramps) * RAMP_SIZE
     result[base + FIRST_PICKUP:base + max(old_end, new_end)] = bytes(max(old_end, new_end) - FIRST_PICKUP)
@@ -184,7 +220,8 @@ def _rounded(grid: StartGrid) -> StartGrid:
         return tuple(struct.unpack("<3f", struct.pack("<3f", *vector)))
     return StartGrid(f(grid.right), f(grid.up), f(grid.at), f(grid.position),
                      tuple(replace(p, position=f(p.position)) for p in grid.pickups),
-                     tuple(Ramp(f(r.right), f(r.up), f(r.at), f(r.position), r.variant) for r in grid.ramps))
+                     tuple(Ramp(f(r.right), f(r.up), f(r.at), f(r.position), r.variant) for r in grid.ramps),
+                     grid.section)
 
 
 def _unit(vector):
@@ -212,10 +249,19 @@ def frame(direction, *, level: bool) -> tuple[Vector, Vector, Vector]:
     return right, up, at
 
 
-def place_start(grid: StartGrid, point, direction) -> StartGrid:
-    """The car starts at ``point`` (a road point) facing ``direction`` (kept level)."""
+def place_start(grid: StartGrid, point, direction, sections=None) -> StartGrid:
+    """The car starts at ``point`` (a road point) facing ``direction`` (kept level).
+
+    With ``sections`` (resources.stream_sections.read_sections of the track) the
+    streaming section follows the new position, so the game loads the map there.
+    """
     right, up, at = frame(direction, level=True)
-    return replace(grid, right=right, up=up, at=at, position=tuple(float(v) for v in point))
+    position = tuple(float(v) for v in point)
+    section = grid.section
+    if sections:
+        from resources.stream_sections import nearest_section
+        section = nearest_section(sections, position)
+    return replace(grid, right=right, up=up, at=at, position=position, section=section)
 
 
 def place_pickup(pickup: Pickup, point) -> Pickup:

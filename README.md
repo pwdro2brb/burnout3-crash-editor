@@ -76,11 +76,15 @@ python -B scripts/editor/run_editor.py
    stream of cars that drive in later, previewed on the map), or one vehicle's model,
    colour and position/time. Any traffic model can be chosen; one the event does not load
    yet is added to it. In **Models and goals**, replace or add models, or change the goals
-   and the Crashbreaker count. In **Start and pickups**, move the car's start along a
+   (at most $999,999 each: the game's medal text has room for 10 characters) and the
+   Crashbreaker count. In **Start and pickups**, move the car's start along a
    road, and place, add, remove or change the bonus pickups (boost, cash, x2, x4…) and
    the ramps; pickups shown in grey only appear in other Crash modes. **Move the whole
    level to** puts the level (start, pickups, ramps and traffic) at another junction of
-   the track, including junctions no level uses. In the waves tab, **Duplicate**, **Copy**
+   the track, including junctions no level uses; the car always drives in towards the
+   track's higher streaming sections, through consecutive ones, as in the original
+   levels, so the game's red barrier stays behind it (the note under the list names the
+   road it takes). In the waves tab, **Duplicate**, **Copy**
    and **Paste** copy a wave within an event or to another event of the same track.
 4. Click **Build ISO copy…**, choose the original ISO and a new file name. If you edited
    several events, one ISO can hold all of them.

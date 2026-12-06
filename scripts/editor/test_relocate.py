@@ -25,6 +25,15 @@ def crossing(first, x):
 ROADS = {"paths": crossing(0, 0) + crossing(4, 2000)}
 
 
+def quad(x0, z0, x1, z1):
+    return ((x0, z0), (x1, z0), (x1, z1), (x0, z1))
+
+
+def replace_section(grid, section):
+    from dataclasses import replace
+    return replace(grid, section=section)
+
+
 def car(distance=0.0, time=0.0):
     return WaveVehicle("COMPCAR14", distance=distance, time=time)
 
@@ -76,6 +85,41 @@ class RelocateTests(unittest.TestCase):
         self.assertAlmostEqual(pickup[0], 2060, delta=6)
         self.assertAlmostEqual(pickup[1], sg.PICKUP_HEIGHT, places=4)
         self.assertEqual(plan.dropped, [])
+
+    def test_the_start_gets_the_streaming_section_of_its_new_place(self):
+        sections = {4: [((-400, -400), (400, -400), (400, 400), (-400, 400))],
+                    9: [((1600, -400), (2400, -400), (2400, 400), (1600, 400))]}
+        moved = rl.relocate(self.schedule, replace_section(self.grid, 4), ROADS, self.old, self.new, approach=4,
+                            sections=sections)
+        self.assertEqual(moved.grid.section, 9)
+        self.assertTrue(any("from 4 to 9" in note for note in moved.notes))
+        blind = rl.relocate(self.schedule, replace_section(self.grid, 4), ROADS, self.old, self.new, approach=4)
+        self.assertEqual(blind.grid.section, 4)
+        self.assertTrue(any("would not load the map" in note for note in blind.notes))
+
+    def test_the_car_drives_in_towards_higher_sections(self):
+        # The westbound road into the new junction is the longest, but it comes from section 12, after the
+        # junction's section 11: the barrier the game puts behind the start would stand in front of the car.
+        roads = {"paths": ROADS["paths"][:5] + [road(5, (2600, 0, 5), (1700, 0, 5))] + ROADS["paths"][6:]}
+        junctions = jn.find_junctions(roads)
+        old = min(junctions, key=lambda j: math.dist(j["centre"], (0, 0, 0)))
+        new = min(junctions, key=lambda j: math.dist(j["centre"], (2000, 0, 0)))
+        sections = {0: [quad(-400, -400, 400, 400)],
+                    10: [quad(1500, -400, 1900, 400)],                       # west of the new junction
+                    11: [quad(1900, -100, 2100, 100)],                       # the new junction
+                    12: [quad(2100, -400, 2700, 400), quad(1900, 100, 2100, 400), quad(1900, -400, 2100, -100)]}
+        self.assertLess(rl.relocate(self.schedule, self.grid, roads, old, new).grid.at[0], -0.99)  # longest road
+        plan = rl.relocate(self.schedule, self.grid, roads, old, new, sections=sections)
+        self.assertGreater(plan.grid.at[0], 0.99)  # in from the west, eastbound
+        self.assertEqual(plan.grid.section, 10)
+        self.assertTrue(any(note.startswith("Not used: P5 ") for note in plan.notes))
+        entries = {path: ok for path, _length, ok in rl.entry_roads(self.grid, roads, old, new, sections)}
+        self.assertEqual(entries, {4: True, 5: False, 6: False, 7: False})
+        with self.assertRaisesRegex(ValueError, "red barrier"):
+            rl.relocate(self.schedule, self.grid, roads, old, new, approach=5, sections=sections)
+        sections[12].append(sections.pop(10)[0])  # now every road comes in from after the junction's section
+        with self.assertRaisesRegex(ValueError, "red barrier"):
+            rl.relocate(self.schedule, self.grid, roads, old, new, sections=sections)
 
     def test_vehicles_past_the_end_of_a_short_road_are_left_out(self):
         short = {"paths": ROADS["paths"][:4] + [road(4, (1700, 0, -5), (2300, 0, -5)),

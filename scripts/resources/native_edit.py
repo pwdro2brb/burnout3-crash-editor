@@ -13,6 +13,8 @@ from resources.crash_events import (
 from resources.native_traffic import read_groups, reorder_groups
 from resources.model_swap import add_models, replace_models
 from resources.start_grid import read_grid, write_grid
+
+MAX_GOAL = 999_999  # "$999,999" fits the game's medal text; "$1,000,000" overflows into the next medal
 from resources.traffic_waves import read_waves, write_waves
 
 
@@ -87,6 +89,10 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
         if (len(thresholds) != 3 or any(type(n) is not int or not 0 < n <= 0x7fffffff for n in thresholds)
                 or not thresholds[0] > thresholds[1] > thresholds[2]):
             raise ValueError("Use three positive whole-number goals in decreasing order.")
+        if max(thresholds) > MAX_GOAL:
+            raise ValueError(f"Goals can be at most {MAX_GOAL:,}: the game writes each medal's goal into a "
+                             "10-character text, so $1,000,000 runs into the next one (a gold of 1,400,000 "
+                             "showed as $1,400,000$850,000).")
         raw = struct.pack("<3f", *thresholds)
         if struct.unpack("<3f", raw) != tuple(thresholds):
             raise ValueError("One of the goals loses precision in the game's number format.")
