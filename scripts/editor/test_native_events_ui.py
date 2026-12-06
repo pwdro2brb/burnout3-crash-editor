@@ -102,7 +102,7 @@ class NativeEventGuiTests(unittest.TestCase):
         entry.delete(0, "end")
         entry.insert(0, "1400000")
         window.goals_changed()
-        self.assertIn("No original level has a goal of a million", window.goal_note.get())
+        self.assertIn("Goals can be at most 999,999", window.goal_note.get())
         entry.delete(0, "end")
         entry.insert(0, "999999")
         window.goals_changed()
@@ -308,9 +308,12 @@ class StartTabTests(NativeEventGuiTests):
         self.assertTrue(tab.placing)
         project, _ = tab._frame()
         x, y = project((10.0, 0.0, 6.0))  # middle of the only road, from (0, 0, 0) to (20, 0, 12)
-        tab.press(Mock(x=x, y=y))
+        area = ((-50.0, -50.0), (50.0, -50.0), (50.0, 50.0), (-50.0, 50.0))
+        with patch.object(tab, "sections", return_value={12: [area]}):
+            tab.press(Mock(x=x, y=y))
         self.assertFalse(tab.placing)
         self.assertEqual([round(v, 3) for v in tab.grid.position], [10.0, 0.0, 6.0])
+        self.assertEqual(tab.grid.section, 12)  # the streaming section follows the car
         # The car kept facing +x, so it faces along the road rather than against it.
         self.assertGreater(tab.grid.at[0], 0.8)
         tab.flip()
@@ -369,6 +372,28 @@ class StartTabTests(NativeEventGuiTests):
             self.assertIs(commit.call_args.args[0], old_schedule)  # the traffic is put back too
         self.assertEqual(tab.grid, self.grid)
         self.assertIsNone(tab.moved_to)
+
+    def test_the_junction_note_names_the_road_in_or_warns_about_the_barrier(self):
+        from editor import start_tab
+        tab = self.tab
+        here = {"centre": (110.0, 3.8, 30.0), "paths": [0, 1], "used_by": ["x"], "nearest": 0.0, "label": "J0"}
+        there = {"centre": (900.0, 0.0, 30.0), "paths": [2, 3], "used_by": [], "nearest": 790.0, "label": "J1"}
+        tab._junctions = {"J0 · 2 roads · used": here, "J1 · 2 roads · free": there}
+        tab.junction.set("J1 · 2 roads · free")
+        with patch.object(self.window, "roads", {"paths": [{"id": 0, "center": [(0.0, 0.0, 0.0), (9.0, 0.0, 0.0)]}]},
+                          create=True), \
+                patch.object(start_tab.rl, "entry_roads", return_value=[(16, 600.0, False), (49, 400.0, True)]) as entries:
+            tab.junction_chosen()
+            self.assertIs(entries.call_args.args[3], there)
+            self.assertEqual(tab.move_note.get(), "The car will drive in on road P49. 1 other road cannot be used: "
+                                                  "from there the drive would run against the track's streaming "
+                                                  "sections (the game's red barrier) or skip some.")
+            entries.return_value = [(16, 600.0, False)]
+            tab.junction_chosen()
+            self.assertTrue(tab.move_note.get().startswith("⚠ No road into this junction"))
+            tab.junction.set("J0 · 2 roads · used")
+            tab.junction_chosen()
+            self.assertEqual(tab.move_note.get(), "The level is at this junction now.")
 
     def test_the_draft_is_exported_and_kept_when_switching_events(self):
         tab, window = self.tab, self.window

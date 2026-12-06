@@ -25,13 +25,18 @@ The GitHub issues hold the completion criteria and results as the research advan
 1. **Start, pickups and ramps**: done in the **Start and pickups** tab (move the start
    along a road, place, add, remove or change pickups and ramps, copy another event's
    start grid). The moved start and the pickup and ramp edits worked in play tests.
-2. **Levels at new places**: done: **Move the whole level to** puts a level at any
-   junction of its track (`New places test - levels 2, 4 and 26.iso` awaits a play test).
-   The earlier "map glitch" was only the copied start and pickups (U-0005 closed).
+2. **Levels at new places**: **Move the whole level to** puts a level at any junction of
+   its track. The first test ISO showed an empty map at the new places, because the start
+   kept its old streaming section; with the section written, the second loaded the map
+   but the game's red barrier stood before each junction, because the cars drove towards
+   lower section numbers. The editor now brings the car in towards higher sections
+   through consecutive ones, as in every original level (`New places test 4 - levels 2,
+   4 and 26.iso` awaits a play test, U-0008). The earlier "map glitch" was only the
+   copied start and pickups (U-0005 closed).
 3. **Crash on a track without Crash events** (M and P tracks): turn one race stage into
    a Crash event and point a Crash slot to it (open question U-0006).
-4. **Resource 0 `+0x1E0` entries**: find what the two pairs of points do (a RAM
-   mutation before an automatic restart can show it).
+4. **Resource 0 race gates** (`+0x1E0`, `+0x220`): the second pair uses the model
+   `finish` and shows on a race's last lap; check whether either pair matters in a Crash.
 5. **Results tally camera**: needs savestates taken during the tally.
 6. **Model previews**: decode how the parts of a `.BTV` model are placed to draw each
    traffic model.

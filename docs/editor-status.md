@@ -48,6 +48,8 @@ Trailers have a separate visual argument, preserved by the editor. Details in
 | 29/11/2026 (model slots, traffic space, player start) | 524 distributable (3 skipped) | level 91 diagnosed: a 13th model (header models now counted); traffic space meter; START arrow on the map; two-bus ISO for all 100 levels and a start-grid test ISO built |
 | 05/12/2026 (start, pickups and ramps) | 545 distributable (3 skipped) | user confirmed the two-bus ISO (level 91 fixed) and the moved start; pickups and ramps decoded; Start and pickups tab |
 | 05/12/2026 (levels at new places) | 556 distributable (3 skipped) | user confirmed pickups and ramps; Move the whole level to another junction; wave duplicate, copy and paste; resizable panes; warning for 7-digit goals |
+| 05/12/2026 (map at new places) | 561 distributable (3 skipped) | user saw an empty map at the new places and the gold text running into silver; the moved start now carries its streaming section (STREAMED.DAT) and the back slots move with it; goals above 999,999 are refused |
+| 05/12/2026 (barrier at new places) | 565 distributable (3 skipped) | user confirmed the map loads at the new places and found the red barrier before the junction; moved levels now drive in towards higher section numbers through consecutive sections, as in the originals; the Start tab names the road in |
 
 "Private" tests use local captures of game memory and are not distributed.
 

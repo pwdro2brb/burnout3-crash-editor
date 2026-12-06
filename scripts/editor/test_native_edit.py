@@ -115,6 +115,12 @@ class NativeEditTests(unittest.TestCase):
             with self.subTest(goals=goals), self.assertRaises(ValueError):
                 prepare_changes(self.root, self.event, GROUPS, goals)
 
+    def test_goals_must_fit_the_games_medal_text(self):
+        # "$1,400,000" overflows the 10-character medal text into the next one in the game.
+        with self.assertRaisesRegex(ValueError, "at most 999,999"):
+            prepare_changes(self.root, self.event, GROUPS, (1_400_000, 850_000, 550_000))
+        self.assertTrue(prepare_changes(self.root, self.event, GROUPS, (999_999, 850_000, 550_000)))
+
     def test_reject_changed_group_order_even_on_goals_only_export(self):
         self.track.write_bytes(reorder_groups(self.track.read_bytes(), EVENT, self.new_order))
         with self.assertRaisesRegex(ValueError, "original model order"):

@@ -71,10 +71,10 @@ The event list shows the same information in the **Same start as** column.
 
 | Offset | Content |
 | --- | --- |
-| `+0x000` | transform 0: the player's car. Four rows of 16 bytes: right, up, **at** (the way the car faces), position |
-| `+0x050` … `+0x190` | transforms 1–5 (0x50 bytes each); in Crash events all five sit about 6 units behind the car (probably the start slots of the race modes) |
-| `+0x1E0`, `+0x200` | two 0x20-byte entries (point + a float of 13 to 20, then a direction), count at `+0x3EC` (2 everywhere); unknown |
-| `+0x220`, `+0x240` | two more of the same kind, count at `+0x3F0` (2 everywhere); unknown |
+| `+0x000` | transform 0: the player's car. Four rows of 16 bytes: right, up, **at** (the way the car faces), position; then at `+0x40` the **streaming section** the car starts in (see [Streaming sections](#streaming-sections)) |
+| `+0x050` … `+0x190` | transforms 1–5 (0x50 bytes each, each with its own section at `+0x40`); in every Crash event all five share one point, 5 to 29 units from the car (median 6.4; behind it in 43 events); probably the start slots of other modes |
+| `+0x1E0`, `+0x200` | two 0x20-byte gates (point + a float of 13 to 20, then a direction), count at `+0x3EC` (2 everywhere); the loader sets them up without a model |
+| `+0x220`, `+0x240` | two more gates, count at `+0x3F0` (2 everywhere), set up with the model `finish`; `FUN_0014e8c0` shows them on a race's last lap, so both pairs look like race gates |
 | `+0x260` | room for 12 more entries, count at `+0x3F4` (0 in every event) |
 | `+0x3E0` | offset of the **pickup list** (always `0x400`); count at `+0x3F8` (11 to 16) |
 | `+0x3E4` | offset of the **ramp list**, right after the pickups; count at `+0x3FC` (0 to 3) |
@@ -123,7 +123,8 @@ the event on its own after the crash):
 - transform 0 replaced by Get Bent's (same track, 415 units away) → after the restart
   the car stood exactly at Get Bent's start (0.26 units off, same heading), but in a
   second run it then fell through the ground. A restart does not load the track around
-  a far new spot; whether a load from the menu does is what the test ISO answers.
+  a far new spot. A load from the menu did, with Get Bent's whole resource 0, whose
+  transforms carry Get Bent's streaming section (see [Streaming sections](#streaming-sections)).
 
 **Play test** (`Start test - levels 8 and 12.iso`, played from the menu): Get Bent
 (level 12), with its start 30 units further back, worked. Grand Slam (level 8), with
@@ -133,6 +134,56 @@ does: only the player's position and the pickups change, everything else of the 
 stays (the user confirmed this; no rendering problem was seen). The pickup and ramp test
 that followed (an x2 and a new x4 in front of Grand Slam's start, a new ramp, Trailer
 Trash's cash pickups turned into multipliers) also worked.
+
+### Streaming sections
+
+The game streams each track in sections. `STREAMED.DAT`, next to the track's
+`GAMEDATA.BGD`, is a chain of records `(1, section, size, 0)`, two per section, each
+holding the four corners of the section's area. The event loader (`FUN_0014f050`, case
+0x17) keeps pointers to the six start transforms (`0x648510`); `FUN_00150be0` sets the
+player's stream index (`0x64CE38`) from `+0x40` of the car's transform, and
+`FUN_00302d20` streams the sections around that index. In all 100 events `+0x40` is a
+section whose area holds the start (in 75 the lowest such number, in 25 the other of two
+overlapping neighbours); in some events (Danger Zone) the back slots carry the
+neighbouring section.
+
+So a start moved into another section must take that section along. The first test ISO
+of moved levels kept the old number, and at the new place the car fell through an empty
+map with the traffic out of sight: this fits the game loading the area around the old
+start. Copying a whole resource 0 from another event worked, and the section comes with
+it. The play test of the corrected ISO confirmed it: with the new section the map loaded
+at the new places (U-0007).
+
+`resources/stream_sections.py` reads `STREAMED.DAT` and finds the section of a point.
+`place_start` gives the start the section of its new spot (the nearest area when none
+holds it), and writing a grid moves transforms 1–5 along with the car and writes the
+section into all six. The sections are only written when the start's section changes,
+so an event whose start does not leave its section keeps its back slots as they are.
+
+### The red barrier behind the start
+
+In every original event the car drives towards higher section numbers: just ahead of
+the start lie its own section and the next ones, behind it the previous ones. Along the
+drive from each start to its junction, and at every pickup of every mode, some section
+from the start's onwards holds the point, in all 100 events
+(`stream_sections.out_of_reach` finds none behind). The drive also goes through
+consecutive sections (`stream_sections.skips` finds no jump in the 95 events whose start
+lies on a traffic road; the other five start off the traffic roads). Behind the car the
+game blocks the way back with a red barrier; hitting it starts the impact time.
+
+The play test of `New places test 2` loaded the map at the new places, so the section
+fix works, but all three moved levels drove towards *lower* section numbers. A red
+barrier stood across the road about where the start's section ends (Twister: section 53
+ends 40–50 units ahead of the car), between the car and the junction, so no crash with
+the traffic could happen. Where the game draws the barrier was not found in the code;
+the rule below follows the 100 originals and that play test.
+
+`relocate` now only uses roads from which the drive to the junction and the moved
+pickups lie in the start's section or after it, and the drive goes through consecutive
+sections, and refuses a junction where no road does. (Without the second condition
+Danger Zone would have entered J2 on P49, from section 38 straight into section 46, a
+jump no original level makes.) When a junction is chosen, the Start and pickups tab
+names the road the car will take, or says why no road can be used.
 
 `resources/start_grid.py` reads and writes the start, the pickups and the ramps, places
 them on a road and copies a whole resource 0 from another event of the same track; the
@@ -162,12 +213,22 @@ from any level).
 Results on the disc: Twister (level 4) to US_C1_V1 J1 kept 28 of its 28 vehicles,
 Danger Zone (level 26) to J2 kept 44 of 44, Cross Traffic (level 2) to the top avenue
 of US_C2_V1 (J8, a junction with a short side road) kept 20 of 45. The editor does this
-with **Move the whole level to** in the Start and pickups tab; the test ISO
-`New places test - levels 2, 4 and 26.iso` holds the three.
+with **Move the whole level to** in the Start and pickups tab.
+
+The first test ISO (`New places test - levels 2, 4 and 26.iso`) kept each start's old
+streaming section, so the map did not load at the new places and the car fell. The
+relocation then gave the start the section of its new spot (Twister 23 → 53, Danger
+Zone 22 → 50, Cross Traffic 17 → 29): in `New places test 2 - levels 2, 4 and 26.iso`
+the map loaded, but the red barrier stood before each junction (see
+[The red barrier behind the start](#the-red-barrier-behind-the-start)). In
+`New places test 4 - levels 2, 4 and 26.iso` the cars come in towards higher sections
+through consecutive ones: Twister on P49 (section 47), Danger Zone on P17 (section 43),
+Cross Traffic on P6 (section 26). It awaits a play test (U-0008); test 3 was built with
+the first half of the rule only and was never played.
 
 Not moved: the event block's other tables (`+0x9C` points, the 0x48-byte per-wave
-records, `+0xAC`) and resource 0's `+0x1E0` entries; their purpose is unknown, so the
-play test decides whether they matter.
+records, `+0xAC`) and resource 0's race gates at `+0x1E0`; the play test decides
+whether they matter.
 
 ## Tracks without Crash events
 
@@ -199,9 +260,9 @@ slot keeps its name in the menus). With what is known now:
 - **New level at a place no event uses.** **Move the whole level to** a free junction of
   the track, then adjust the traffic, pickups and start there.
 - **New level on a track without Crash events:** next research step (U-0006).
-- **Still unknown** (open questions in the ledger): what resource 3 holds; what the
-  four entries at resource 0 `+0x1E0` are; and how the results tally camera picks its
-  route.
+- **Still unknown** (open questions in the ledger): what resource 3 holds; whether the
+  four race gates at resource 0 `+0x1E0` matter in a Crash; and how the results tally
+  camera picks its route.
 
 ## The crash cameras
 

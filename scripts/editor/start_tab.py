@@ -12,6 +12,7 @@ from tkinter import messagebox
 from editor import theme
 from resources import junctions as jn, relocate as rl
 from resources import start_grid as sg
+from resources import stream_sections as ss
 
 HELP = ("Where the car starts, the bonus pickups and the ramps of this event. Select a row, click "
         "\"Place on map\" and click a road: pickups float above it, the start and ramps face along "
@@ -45,6 +46,7 @@ class StartTab:
         self._sources = {}
         self._junctions = {}
         self._junction_cache = {}
+        self._section_cache = {}
         self.moved_to = None
         page = ttk.Frame(tabs, style="Card.TFrame", padding=12)
         page.columnconfigure(0, weight=1)
@@ -104,8 +106,11 @@ class StartTab:
         ttk.Label(move_row, text="Move the whole level to", style="Card.TLabel").pack(side="left")
         self.junction = ttk.Combobox(move_row, state="readonly", width=30)
         self.junction.pack(side="left", padx=6)
-        self.junction.bind("<<ComboboxSelected>>", lambda _e: self.draw())
+        self.junction.bind("<<ComboboxSelected>>", lambda _e: self.junction_chosen())
         ttk.Button(move_row, text="Move level", style="Accent.TButton", command=self.move_level).pack(side="left")
+        self.move_note = tk.StringVar()
+        ttk.Label(left, textvariable=self.move_note, style="CardMuted.TLabel", wraplength=420,
+                  justify="left").grid(row=7, column=0, columnspan=2, sticky="w", pady=(4, 0))
         self.summary = tk.StringVar()
         ttk.Label(left, textvariable=self.summary, style="CardMuted.TLabel", wraplength=420,
                   justify="left").grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
@@ -160,7 +165,48 @@ class StartTab:
         self.source.configure(values=options)
         self.source.set(options[0] if options else "")
         self._load_junctions()
+        self.move_note.set(self.entry_note())
         self.refresh()
+
+    def junction_chosen(self):
+        self.move_note.set(self.entry_note())
+        self.draw()
+
+    def entry_note(self):
+        """Which road the car would drive in on at the chosen junction, or why it cannot."""
+        target = self._junctions.get(self.junction.get())
+        roads = getattr(self.window, "roads", None)
+        if self.grid is None or target is None or not roads:
+            return ""
+        old = self._own_junction()
+        if old is None or math.dist(old["centre"], target["centre"]) < 1.0:
+            return "The level is at this junction now."
+        try:
+            entries = rl.entry_roads(self.grid, roads, old, target, self.sections())
+        except ValueError as exc:
+            return str(exc)
+        if not entries:
+            return "No road leads into this junction from far enough away for the start."
+        good = [entry for entry in entries if entry[2]]
+        if not good:
+            return "⚠ " + rl.BARRIER
+        road = max(good, key=lambda entry: entry[1])[0]
+        wrong = len(entries) - len(good)
+        return (f"The car will drive in on road P{road}." +
+                (f" {wrong} other road{'s' if wrong > 1 else ''} cannot be used: from there {rl.AGAINST}."
+                 if wrong else ""))
+
+    def sections(self):
+        """The streaming sections of the open event's track (None when STREAMED.DAT is missing)."""
+        event, game = self.event, getattr(self.window, "game", None)
+        if event is None or game is None:
+            return None
+        if event.track not in self._section_cache:
+            try:
+                self._section_cache[event.track] = ss.read_sections(ss.streamed_path(game, event.track).read_bytes())
+            except (OSError, ValueError, struct.error):
+                self._section_cache[event.track] = None
+        return self._section_cache[event.track]
 
     def _load_junctions(self):
         """The junctions of the track for "Move the whole level to", free ones first."""
@@ -316,7 +362,7 @@ class StartTab:
         if selected[0] == "start":
             if sum(a * b for a, b in zip(direction, grid.at)) < 0:
                 direction = tuple(-v for v in direction)
-            new, what = sg.place_start(grid, point, direction), "The start"
+            new, what = sg.place_start(grid, point, direction, self.sections()), "The start"
         elif selected[0] == "pickup":
             pickups = list(grid.pickups)
             pickups[selected[1]] = sg.place_pickup(pickups[selected[1]], point)
@@ -434,7 +480,7 @@ class StartTab:
             self.window.status.set("The level is already at that junction.")
             return
         try:
-            plan = rl.relocate(window.schedule, self.grid, window.roads, old, target)
+            plan = rl.relocate(window.schedule, self.grid, window.roads, old, target, sections=self.sections())
         except ValueError as exc:
             self.window.status.set(str(exc))
             return
