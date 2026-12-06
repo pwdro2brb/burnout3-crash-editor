@@ -169,21 +169,23 @@ from the start's onwards holds the point, in all 100 events
 (`stream_sections.out_of_reach` finds none behind). The drive also goes through
 consecutive sections (`stream_sections.skips` finds no jump in the 95 events whose start
 lies on a traffic road; the other five start off the traffic roads). Behind the car the
-game blocks the way back with a red barrier; hitting it starts the impact time.
+game blocks the way back with a red barrier; hitting it starts the impact time. The
+barrier is not part of Crash mode: it shows in races too.
 
 The play test of `New places test 2` loaded the map at the new places, so the section
 fix works, but all three moved levels drove towards *lower* section numbers. A red
 barrier stood across the road about where the start's section ends (Twister: section 53
 ends 40–50 units ahead of the car), between the car and the junction, so no crash with
-the traffic could happen. Where the game draws the barrier was not found in the code;
-the rule below follows the 100 originals and that play test.
+the traffic could happen. Where the game draws the barrier was not found in the code
+(U-0009); the rule below follows the 100 originals and that play test.
 
 `relocate` now only uses roads from which the drive to the junction and the moved
 pickups lie in the start's section or after it, and the drive goes through consecutive
 sections, and refuses a junction where no road does. (Without the second condition
 Danger Zone would have entered J2 on P49, from section 38 straight into section 46, a
 jump no original level makes.) When a junction is chosen, the Start and pickups tab
-names the road the car will take, or says why no road can be used.
+names the road the car will take, or says why no road can be used. With the rule, the
+three levels of `New places test 4` played at their new junctions.
 
 `resources/start_grid.py` reads and writes the start, the pickups and the ramps, places
 them on a road and copies a whole resource 0 from another event of the same track; the
@@ -212,7 +214,7 @@ from any level).
 
 Results on the disc: Twister (level 4) to US_C1_V1 J1 kept 28 of its 28 vehicles,
 Danger Zone (level 26) to J2 kept 44 of 44, Cross Traffic (level 2) to the top avenue
-of US_C2_V1 (J8, a junction with a short side road) kept 20 of 45. The editor does this
+of US_C2_V1 (J8, a junction with a short side road) kept 19 of 45. The editor does this
 with **Move the whole level to** in the Start and pickups tab.
 
 The first test ISO (`New places test - levels 2, 4 and 26.iso`) kept each start's old
@@ -223,12 +225,13 @@ the map loaded, but the red barrier stood before each junction (see
 [The red barrier behind the start](#the-red-barrier-behind-the-start)). In
 `New places test 4 - levels 2, 4 and 26.iso` the cars come in towards higher sections
 through consecutive ones: Twister on P49 (section 47), Danger Zone on P17 (section 43),
-Cross Traffic on P6 (section 26). It awaits a play test (U-0008); test 3 was built with
-the first half of the rule only and was never played.
+Cross Traffic on P6 (section 26). The user played it and everything worked (U-0008
+closed); test 3 was built with the first half of the rule only and was never played.
 
 Not moved: the event block's other tables (`+0x9C` points, the 0x48-byte per-wave
-records, `+0xAC`) and resource 0's race gates at `+0x1E0`; the play test decides
-whether they matter.
+records, `+0xAC`) and resource 0's race gates at `+0x1E0`. The levels of test 4 played
+with them left at the old place, so they do not stop a moved level from working; what
+they do is still open.
 
 ## Tracks without Crash events
 
