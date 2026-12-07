@@ -66,3 +66,27 @@ To test it, the next step is a few savestates taken during the tally (start, mid
 the moment it stops) in an event where the camera shows every wreck and in one where
 it stops early. The camera vector can then be traced the same way and compared with
 both lists.
+
+Update (December 2026): `DATA/AFTER.KFS` holds one camera path per level that passes over
+the level's place (below). When two levels were moved to other tracks with their
+`AFTER.KFS` paths, the score camera after the crash showed the wrecks at the new places.
+So the tally camera most likely follows that path (inferred; the camera was not traced).
+
+## Camera paths: INTRO.KFS and AFTER.KFS
+
+Two files in `DATA` hold scripted camera paths, in the same layout:
+
+- `INTRO.KFS`: one path per event, found by the event key, with 5 to 14 keyframes. A
+  level moved with its path showed its loading intro over the new place.
+- `AFTER.KFS`: 100 paths found by the level number (1–100) written as a 12-digit
+  identifier (`000000000001`, …), with 6 to 29 keyframes. Each passes within 63 units
+  (median 24) of its level's pickups. This is probably the score camera's route (see
+  above).
+
+A file starts with its path count, then 16-byte entries (8-byte key, size, offset); a
+path's data is at `0x800 + offset`. A path is `(1, frames, frames × 0x20, x)` followed by
+0x20-byte keyframes with the camera point at `+4`; `x` is 0, or 20.0 for levels 23, 41
+and 46 in `AFTER.KFS`. The other fields of a keyframe are not understood. To put a level
+on another track, `track_transfer.move_camera` moves the points of both paths with the
+level and keeps everything else, so a path can pass through scenery at its new place
+(Marina Mayhem's intro goes through palm leaves).
