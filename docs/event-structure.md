@@ -247,8 +247,59 @@ EU_C1_V2 and AS_C1_V2.
 So a Crash on such a track needs a Crash descriptor in its `GAMEDATA.BGD` (key, goals,
 Crashbreaker count, its own resource 0 and event block, the track's resources 2 and 3)
 and one of the 100 Crash slots (STAGEHED record and progression entry) pointed at it.
-The files must keep their size in the ISO, so the first experiment will turn one race
-stage of a race-only track into the Crash event (open question U-0006).
+The files must keep their size in the ISO, so one race stage of the track has to become
+the Crash event.
+
+### How the game finds a stage
+
+A Crash slot's progression record (`DATA/PRGDATA.BIN`) holds the pair (track, key), and
+its STAGEHED row repeats it at `+0x390`. The stage loader (`FUN_0014f050`, loader object
+at `0x6481A0`) opens the track's `Gamedata.bgd`, scans the stage keys at the start of the
+file (`+0x8`, count at `+0x260`) for the key, reads the descriptor at the matching pointer
+(`+0x198`), then reads resources 0–3 one after another. Races go another way: they ask
+for a generic key (the offline single race on Kings Of The Road Westbound asked for
+`OFFSGRCF`) and take the racer table, car count and traffic block from tables in the
+file's second header block (`+0x800`), by index. So a Crash slot can name any track whose
+file has a stage with the slot's key.
+
+### A Crash level on a race-only track (research prototype)
+
+A race-only track has no free sectors, so the level takes the place of the **online
+single race** stage (key `ONSGRCF`). On five US race-only tracks (M1_V1, M1_V2, P1_V1,
+P1_V2, P2_V2) that stage's traffic block is its own: no other stage uses it and it is in
+none of the race-traffic tables of the file header. The generic keys appear in no other
+data file and not in the executable. The working assumption is that offline play never
+loads that stage (A-0001). The offline single race on an edited track still asked for
+`OFFSGRCF` and ran; Road Rage, Burning Lap, Eliminator and multiplayer were not tried
+(U-0010).
+
+`scripts/resources/track_transfer.py` builds the level there:
+
+- the descriptor gets the level's racer table, goals, Crashbreaker count, cars and laps
+  and the pair (track, key), and the level's key replaces `ONSGRCF` in the header;
+- resource 1 becomes a Crash traffic block built from the track's race block: its
+  traffic sources (flags cleared, as in every Crash event), the `+0x44` table, the
+  `+0xAC` list and one wave that lists every source lane with the race speeds but no
+  ambient traffic. The race-only tables are empty and the model lists are the level's.
+  Levels with trams or other header models are refused for now;
+- resource 0 (start, pickups, ramps and race gates) goes in the last sector of the old
+  traffic block's room;
+- the level is then placed at a junction of the new track as **Move the whole level to**
+  does (`relocate.py`, with the new track's roads and traffic sources), and its race gates
+  and both camera paths ([intro and score](event-cameras.md#camera-paths-introkfs-and-afterkfs))
+  move with it;
+- the slot's pair in `PRGDATA.BIN` and `STAGEHED.BIN` names the new track.
+
+In an isolated PCSX2, with the test ISO `Track transfer test 1 - levels 3 and 1`,
+Trailer Trash (level 1) on US_P1_V1 and Marina Mayhem (level 3) on US_M1_V1 loaded and
+ran to an impact at the new junction with the level's traffic. Both showed the score
+camera over the wreck and reached the results ($90,250 with 12 vehicles totaled, $60,995
+with 9); the game saved and did not crash. A host stage loads up to 0x14E000 bytes, against at
+most 0xFE000 for the original Crash stages, and that did not get in the way. Not done
+yet: the editor cannot do this, the user has not played it, and each level was run once
+without steering. Trailer Trash kept 21 of its 29 vehicles, because two of its roads have
+no match at the new junction. Marina Mayhem's intro camera passes through palm leaves at
+its new place.
 
 ## What a new level needs
 
@@ -262,10 +313,12 @@ slot keeps its name in the menus). With what is known now:
   ramps.
 - **New level at a place no event uses.** **Move the whole level to** a free junction of
   the track, then adjust the traffic, pickups and start there.
-- **New level on a track without Crash events:** next research step (U-0006).
+- **New level on a track without Crash events:** works in the emulator as a research
+  prototype ([above](#a-crash-level-on-a-race-only-track-research-prototype)); not in
+  the editor yet.
 - **Still unknown** (open questions in the ledger): what resource 3 holds; whether the
   four race gates at resource 0 `+0x1E0` matter in a Crash; and how the results tally
-  camera picks its route.
+  camera picks its route (probably the level's path in `DATA/AFTER.KFS`).
 
 ## The crash cameras
 

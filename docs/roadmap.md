@@ -33,10 +33,15 @@ The GitHub issues hold the completion criteria and results as the research advan
    towards higher sections through consecutive ones, as in every original level, and
    the play test of `New places test 4 - levels 2, 4 and 26.iso` worked (U-0008 closed).
    The earlier "map glitch" was only the copied start and pickups (U-0005 closed).
-3. **Crash on a track without Crash events** (M and P tracks): turn one race stage into
-   a Crash event and point a Crash slot to it (open question U-0006). The red barrier
-   shows in races too, so such a level will have one; where the game places it is still
-   open (U-0009).
+3. **Crash on a track without Crash events** (M and P tracks): works in the emulator as
+   a research prototype (`scripts/resources/track_transfer.py`, U-0006 answered). The
+   level takes the place of the track's online race stage, with a Crash traffic block
+   built from the track's own race traffic, at a junction of the new track; its slot then
+   names the new track. Trailer Trash on US_P1_V1 and Marina Mayhem on US_M1_V1 played to
+   the results in PCSX2, and an offline race on the edited track still ran
+   ([event structure](event-structure.md#a-crash-level-on-a-race-only-track-research-prototype)).
+   Next: the user's play test, the other offline modes (U-0010), then the editor (pick a
+   track and a junction for **Move the whole level to**).
 4. **Resource 0 race gates** (`+0x1E0`, `+0x220`): the second pair uses the model
    `finish` and shows on a race's last lap; check whether either pair matters in a Crash.
 5. **Results tally camera**: needs savestates taken during the tally.

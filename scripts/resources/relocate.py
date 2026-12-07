@@ -1,4 +1,5 @@
-"""Move a whole Crash level from its junction to another junction of the same track.
+"""Move a whole Crash level from its junction to another junction of the same track
+(or, with resources/track_transfer.py, of a track without Crash events).
 
 The level keeps its design: the car starts as far before the new junction as it
 started before the old one, the pickups and ramps keep their places around the
@@ -43,6 +44,7 @@ class Plan:
     lane_map: dict
     dropped: list
     notes: list
+    mover: object = None   # turns and moves points from the old junction to the new one
 
 
 def _geometry(path):
@@ -154,15 +156,17 @@ def _reaches(sections, grid, option, lead, mover) -> bool:
                                                                                           drive)
 
 
-def entry_roads(grid, roads, old_junction, new_junction, sections=None) -> list[tuple[int, float, bool]]:
+def entry_roads(grid, roads, old_junction, new_junction, sections=None, *, new_roads=None
+                ) -> list[tuple[int, float, bool]]:
     """(path id, length before the junction, reaches) of each road the car can start on to drive into ``new_junction``.
 
     ``reaches`` is False when, from that road, the junction or a pickup would lie behind the
     start's streaming section or the drive would skip sections (always True without ``sections``).
+    ``new_roads`` are the roads of another track that ``new_junction`` and ``sections`` belong to.
     """
     lead, old_dir = _lead(roads, grid, old_junction)
     result = []
-    for option in approaches(roads, new_junction):
+    for option in approaches(new_roads or roads, new_junction):
         if option[1] - lead > 5.0:
             ok = not sections or _reaches(sections, grid, option, lead,
                                           _mover(option, old_dir, old_junction, new_junction))
@@ -170,7 +174,8 @@ def entry_roads(grid, roads, old_junction, new_junction, sections=None) -> list[
     return result
 
 
-def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, sections=None) -> Plan:
+def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, sections=None, *,
+             new_roads=None, new_schedule=None) -> Plan:
     """Plan of the level moved from ``old_junction`` to ``new_junction`` (junctions from find_junctions).
 
     ``approach`` is the path id the car drives along into the new junction; by default
@@ -179,10 +184,18 @@ def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, s
     loads the old area and the car falls through an empty map; with them only roads from
     which the junction lies ahead in section order, through consecutive sections, are used
     (see the module notes).
+
+    To move the level to another track, give that track's ``new_roads`` (``new_junction``
+    and ``sections`` belong to it) and ``new_schedule``, the traffic block that will hold
+    the level there (resources/track_transfer.py): the lanes go to its traffic sources,
+    its first wave keeps the speeds of every lane it lists, and the level's own speeds
+    are set on the roads its lanes moved to.
     """
     paths = {p["id"]: p for p in roads["paths"]}
+    target_roads = new_roads or roads
+    new_paths = {p["id"]: p for p in target_roads["paths"]}
     lead, old_dir = _lead(roads, grid, old_junction)
-    options = approaches(roads, new_junction)
+    options = approaches(target_roads, new_junction)
     if approach is not None:
         options = [o for o in options if o[0]["id"] == approach]
     options = [o for o in options if o[1] - lead > 5.0]
@@ -213,7 +226,7 @@ def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, s
 
     def snapped(p, lift):
         target = mover.point(p)
-        hit = nearest_road(roads, target)
+        hit = nearest_road(target_roads, target)
         if hit is None or hit[2] > MATCH_DISTANCE:
             return target
         road = point_at_distance(hit[0], hit[1])
@@ -224,7 +237,7 @@ def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, s
     for ramp in grid.ramps:
         target = mover.point(ramp.position)
         facing = mover.direction((ramp.at[0], ramp.at[2]))
-        hit = nearest_road(roads, target, facing) or nearest_road(roads, target)
+        hit = nearest_road(target_roads, target, facing) or nearest_road(target_roads, target)
         if hit is None:
             notes.append("A ramp had no road nearby and was left out.")
             continue
@@ -257,7 +270,7 @@ def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, s
         return hit[0], angle, side
 
     new_roles = {}
-    for candidate in roads["paths"]:
+    for candidate in target_roads["paths"]:
         found = role(candidate, new_junction["centre"], new_dir_angle)
         if found is not None:
             new_roles[candidate["id"]] = found
@@ -292,19 +305,22 @@ def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, s
         notes.append(f"Roads with no match at the new junction (their lanes were left out): "
                      f"{', '.join('P%d' % p for p in dropped)}.")
 
+    holder = new_schedule or schedule
     by_path = {}
-    for source_index, source in enumerate(schedule.sources):
+    for source_index, source in enumerate(holder.sources):
         for slot, path_id in enumerate(source.paths):
             by_path.setdefault(path_id, (source_index, slot))
-    waves, lost_vehicles = [], 0
-    for wave in schedule.waves:
+    waves, lost_vehicles, sourceless = [], 0, set()
+    for number, wave in enumerate(schedule.waves):
         lanes, used = [], set()
         for lane in wave.lanes:
             mapped = lane_map.get(schedule.lane_path(lane))
+            if mapped is not None and mapped[0] not in by_path:
+                sourceless.add(mapped[0])
             if mapped is None or mapped[0] not in by_path or by_path[mapped[0]] in used:
                 continue
             new_id, offset = mapped
-            length = (paths[new_id].get("control_distances") or [0.0])[-1]
+            length = (new_paths[new_id].get("control_distances") or [0.0])[-1]
             source, slot = by_path[new_id]
             used.add((source, slot))
             # Vehicles standing on the road keep their distance to the junction; one that would stand
@@ -318,19 +334,26 @@ def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, s
             lanes.append(replace(lane, source=source, slot=slot, initial=len(kept), vehicles=tuple(kept + timed),
                                  entry=min(max(lane.entry + offset, 0.0), length)))
         # Speeds of moved roads first (they win), then the speeds of every other road as they were.
+        # On another track the other roads are that track's own: the first wave keeps the speeds
+        # its traffic block lists, later waves change only the roads the level's lanes moved to.
         moved, kept = [], []
         for item in wave.speeds:
             mapped = lane_map.get(schedule.sources[item.source].paths[item.slot])
             if mapped and mapped[0] in by_path:
                 moved.append(replace(item, source=by_path[mapped[0]][0], slot=by_path[mapped[0]][1]))
-            else:
+            elif new_schedule is None:
                 kept.append(item)
+        if new_schedule is not None and number == 0:
+            kept = list(new_schedule.waves[0].speeds)
         speeds, seen = [], set()
         for item in moved + kept:
             if (item.source, item.slot) not in seen:
                 seen.add((item.source, item.slot))
                 speeds.append(item)
         waves.append(replace(wave, lanes=tuple(lanes), speeds=tuple(speeds)))
+    if sourceless:
+        notes.append(f"Roads with no traffic source in the event block (their lanes were left out): "
+                     f"{', '.join('P%d' % p for p in sorted(sourceless))}.")
     if lost_vehicles:
         notes.append(f"{lost_vehicles} vehicles would stand past the end of their new road and were left out.")
-    return Plan(replace(schedule, waves=tuple(waves)), new_grid, lane_map, dropped, notes)
+    return Plan(replace(holder, waves=tuple(waves)), new_grid, lane_map, dropped, notes, mover)

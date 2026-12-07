@@ -45,7 +45,7 @@ def stagehed_path(game_root: Path) -> Path:
 
 
 def bgd_path(game_root: Path, track: str) -> Path:
-    match = re.fullmatch(r"(US|EU|AS)_(C[0-9]+_V[0-9]+)", track)
+    match = re.fullmatch(r"(US|EU|AS)_([CMP][0-9]+_V[0-9]+)", track)
     if not match:
         raise ValueError(f"Incompatible track identifier: {track!r}.")
     return Path(game_root) / "TRACKS" / match[1] / match[2] / "GAMEDATA.BGD"
