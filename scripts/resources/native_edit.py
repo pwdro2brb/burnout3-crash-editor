@@ -7,6 +7,7 @@ import struct
 import tempfile
 
 from editor.catalog import encode_identifier
+from resources import camera_paths as cam
 from resources.crash_events import (
     CrashEvent, CRASHBREAKER_OFFSET, STAGE_KEYS, STAGE_STRIDE, THRESHOLDS_OFFSET, bgd_path, stagehed_path,
 )
@@ -30,7 +31,7 @@ def _checked_descriptor(data, start, event, values, wrecks):
 def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
                     expected_orders=None, crashbreaker_wrecks=None, waves=None, expected_waves=None,
                     model_swaps=None, model_additions=None, start_grid=None, start_grid_from=None,
-                    expected_start_grid=None, current=None):
+                    expected_start_grid=None, camera_moves=(), level=None, current=None):
     """Return relative path -> (source, replacement). Omitted fields retain each original value.
 
     ``waves`` is a WaveSchedule from resources.traffic_waves; ``expected_waves``
@@ -44,6 +45,10 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
     ramps; ``start_grid_from`` (an event of the same track) first copies that
     event's whole resource 0, as the play test did; ``expected_start_grid``
     guards against a track file that changed since it was read.
+
+    ``camera_moves`` are the movers of "Move the whole level" (resources/relocate.py), in
+    order: the level's intro camera (DATA/INTRO.KFS) and score camera (DATA/AFTER.KFS, found
+    by ``level``, the level number 1-100) move like its start.
 
     ``current`` chains several events into one export: a dict of relative path ->
     bytes already edited by earlier calls. This call starts from those bytes,
@@ -109,13 +114,25 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
         track_pos = event.bgd_stage_offset + offset
         edited_stage = edited_stage[:stage_pos] + raw + edited_stage[stage_pos + len(raw):]
         edited_track = edited_track[:track_pos] + raw + edited_track[track_pos + len(raw):]
-    if stage == edited_stage and track == edited_track:
+    cameras = {}
+    if camera_moves:
+        if level is None:
+            raise ValueError("The level number is needed to move the score camera.")
+        try:
+            cameras = cam.move_level_cameras(root, event.key, level, camera_moves, current)
+        except ValueError as exc:
+            raise ValueError(f"{event.title.strip()}: {exc}") from exc
+    camera_originals = {rel: (Path(root) / rel).read_bytes() for rel in cameras}
+    cameras_moved = any(data != (current or {}).get(rel, camera_originals[rel]) for rel, data in cameras.items())
+    if stage == edited_stage and track == edited_track and not cameras_moved:
         raise ValueError("Change a model, a goal, the Crashbreaker count, a traffic wave or the start and "
                          "pickups before exporting.")
     if current is not None:
         current[stage_rel], current[track_rel] = edited_stage, edited_track
+        current.update(cameras)
     changes = {rel: (old, new)
-               for rel, old, new in ((stage_rel, original_stage, edited_stage), (track_rel, original_track, edited_track))
+               for rel, old, new in ((stage_rel, original_stage, edited_stage), (track_rel, original_track, edited_track),
+                                     *((rel, camera_originals[rel], data) for rel, data in cameras.items()))
                if old != new}
     return changes
 
@@ -156,6 +173,7 @@ def export_resources(root: Path, parent: Path, event, changes) -> Path:
     event = events[0]
     allowed = {stagehed_path(root).relative_to(root).as_posix()}
     allowed |= {bgd_path(root, item.track).relative_to(root).as_posix() for item in events}
+    allowed |= {cam.INTRO, cam.AFTER}   # the level's cameras, when "Move the whole level" moved them
     if not changes or not changes.keys() <= allowed:
         raise ValueError("Unexpected files in the export.")
     for rel, (source, replacement) in changes.items():

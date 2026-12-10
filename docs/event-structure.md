@@ -215,7 +215,8 @@ from any level).
 Results on the disc: Twister (level 4) to US_C1_V1 J1 kept 28 of its 28 vehicles,
 Danger Zone (level 26) to J2 kept 44 of 44, Cross Traffic (level 2) to the top avenue
 of US_C2_V1 (J8, a junction with a short side road) kept 19 of 45. The editor does this
-with **Move the whole level to** in the Start and pickups tab.
+with **Move the whole level to** in the Start and pickups tab, which also moves the
+level's intro and score cameras ([event cameras](event-cameras.md#camera-paths-introkfs-and-afterkfs)).
 
 The first test ISO (`New places test - levels 2, 4 and 26.iso`) kept each start's old
 streaming section, so the map did not load at the new places and the car fell. The
@@ -312,7 +313,8 @@ slot keeps its name in the menus). With what is known now:
   ramps in the **Start and pickups** tab, or copy another event's start, pickups and
   ramps.
 - **New level at a place no event uses.** **Move the whole level to** a free junction of
-  the track, then adjust the traffic, pickups and start there.
+  the track (the intro and score cameras come along), then adjust the traffic, pickups
+  and start there.
 - **New level on a track without Crash events:** works in the emulator as a research
   prototype ([above](#a-crash-level-on-a-race-only-track-research-prototype)); not in
   the editor yet.

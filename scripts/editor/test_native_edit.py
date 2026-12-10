@@ -154,6 +154,39 @@ class NativeEditTests(unittest.TestCase):
             export_resources(self.root, self.output, self.event, plan)
         self.assertEqual(list(self.output.iterdir()), [])
 
+    def test_a_moved_level_takes_its_intro_and_score_cameras(self):
+        from editor.test_camera_paths import camera_file
+        from resources import camera_paths as cam, relocate
+        key, other = encode_identifier(self.event.key), encode_identifier("1G0003USC2V1")
+        intro = camera_file(((other, ((1.0, 0.0, 1.0),), 0.0), (key, ((10.0, 2.0, 0.0), (20.0, 2.0, 0.0)), 0.0)))
+        after = camera_file(((cam.after_key(4), ((1.0, 0.0, 1.0),), 0.0), (cam.after_key(5), ((10.0, 2.0, 0.0),), 20.0)))
+        (self.root / cam.INTRO).write_bytes(intro)
+        (self.root / cam.AFTER).write_bytes(after)
+        mover = relocate.Mover((0.0, 0.0, 0.0), (100.0, 5.0, 0.0), 0.0)
+        plan = prepare_changes(self.root, self.event, GROUPS, camera_moves=(mover,), level=5)
+        self.assertEqual(set(plan), {cam.INTRO, cam.AFTER})       # nothing else changed
+        self.assertEqual((plan[cam.INTRO][0], plan[cam.AFTER][0]), (intro, after))
+        self.assertEqual(cam.points(plan[cam.INTRO][1], key), [(110.0, 7.0, 0.0), (120.0, 7.0, 0.0)])
+        self.assertEqual(cam.points(plan[cam.INTRO][1], other), [(1.0, 0.0, 1.0)])   # another level's intro
+        self.assertEqual(cam.points(plan[cam.AFTER][1], cam.after_key(5)), [(110.0, 7.0, 0.0)])
+        self.assertEqual(cam.points(plan[cam.AFTER][1], cam.after_key(4)), [(1.0, 0.0, 1.0)])
+        target = export_resources(self.root, self.output, self.event, plan)
+        for rel, (_, data) in plan.items():
+            self.assertEqual((target / rel).read_bytes(), data)
+        self.assertEqual((self.root / cam.INTRO).read_bytes(), intro)
+        # With a reorder too, and chained: the second call starts from the cameras the first one moved.
+        current = {}
+        prepare_changes(self.root, self.event, self.new_order, camera_moves=(mover,), level=5, current=current)
+        again = prepare_changes(self.root, self.event, self.new_order, camera_moves=(mover,), level=5,
+                                current=current)
+        self.assertEqual(set(again), {cam.INTRO, cam.AFTER, self.track_name})
+        self.assertEqual(again[cam.INTRO][0], intro)                # reported against the original file
+        self.assertEqual(cam.points(again[cam.INTRO][1], key), [(210.0, 12.0, 0.0), (220.0, 12.0, 0.0)])
+        with self.assertRaisesRegex(ValueError, "level number is needed"):
+            prepare_changes(self.root, self.event, self.new_order, camera_moves=(mover,))
+        with self.assertRaisesRegex(ValueError, r"^Example: AFTER\.KFS: The camera file has no path for this level"):
+            prepare_changes(self.root, self.event, self.new_order, camera_moves=(mover,), level=6)
+
     def test_readback_error_leaves_no_partial_copy(self):
         plan = prepare_changes(self.root, self.event, self.new_order, self.new_goals)
         read = Path.read_bytes

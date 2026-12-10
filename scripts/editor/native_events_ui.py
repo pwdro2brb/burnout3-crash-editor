@@ -1838,9 +1838,9 @@ class NativeEventsWindow(tk.Toplevel):
             self.clear_event()
 
     def get_draft(self):
-        grid, grid_from = self.start_tab.draft()
+        grid, grid_from, moved = self.start_tab.draft()
         return (self.orders, tuple(entry.get() for entry in self.fields), self.crash_count.get(), self.schedule,
-                self.swaps, self.additions, grid, grid_from)
+                self.swaps, self.additions, grid, grid_from, moved)
 
     def remember_draft(self):
         if self.event:
@@ -1915,11 +1915,11 @@ class NativeEventsWindow(tk.Toplevel):
             grid = None
         wrecks = event.crashbreaker_wrecks
         self.initial = (orders, tuple(format(n, ".9g") for n in event.thresholds),
-                        str(wrecks) if wrecks is not None else "", waves, (), (), grid, None)
+                        str(wrecks) if wrecks is not None else "", waves, (), (), grid, None, None)
         self.initials[event.key] = (event, self.initial)
         (self.orders, fields, count, self.schedule, self.swaps, self.additions,
-         draft_grid, grid_from) = self.drafts.get(event.key, self.initial)
-        self.start_tab.load(event, data, grid, draft_grid, grid_from)
+         draft_grid, grid_from, moved) = self.drafts.get(event.key, self.initial)
+        self.start_tab.load(event, data, grid, draft_grid, grid_from, moved)
         try:
             self._rebuild_draft()
         except ValueError as exc:
@@ -1995,7 +1995,7 @@ class NativeEventsWindow(tk.Toplevel):
 
     def _export_plan(self, event, draft, initial, track_draft=None):
         """(orders, goals, prepare_changes options) for one event's draft, or None if unchanged."""
-        orders, fields, count, schedule, swaps, additions, grid, grid_from = draft
+        orders, fields, count, schedule, swaps, additions, grid, grid_from, moved = draft
         title = event.title.strip()
         try:
             goals = tuple(map(int, fields)) if fields != initial[1] else None
@@ -2021,7 +2021,7 @@ class NativeEventsWindow(tk.Toplevel):
         waves = schedule if schedule is not None and base is not None and schedule.waves != base.waves else None
         grid_changed = grid is not None and (grid != initial[6] or grid_from is not None)
         if (goals is None and wrecks is None and orders == initial[0] and waves is None
-                and not swaps and not additions and not grid_changed):
+                and not swaps and not additions and not grid_changed and moved is None):
             return None
         options = {"expected_orders": initial[0], "crashbreaker_wrecks": wrecks}
         if waves is not None:
@@ -2034,6 +2034,9 @@ class NativeEventsWindow(tk.Toplevel):
             options.update(start_grid=grid, expected_start_grid=initial[6])
             if grid_from is not None:
                 options["start_grid_from"] = self.events[grid_from]
+        if moved is not None:
+            # "Move the whole level": the intro and score cameras follow it.
+            options.update(camera_moves=moved.movers, level=self.numbers.get(event.key))
         return orders, goals, options
 
     def export(self, to_iso):

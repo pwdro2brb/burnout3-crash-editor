@@ -1,4 +1,5 @@
 """Exercise the native-event Tk controls with hidden windows and generated inputs."""
+import math
 from pathlib import Path
 import sys
 import tempfile
@@ -357,7 +358,8 @@ class StartTabTests(NativeEventGuiTests):
         old_schedule, new_schedule = Mock(name="old waves"), Mock(name="new waves")
         old_schedule.waves = new_schedule.waves = ()
         window.schedule = old_schedule
-        plan = relocate.Plan(new_schedule, moved_grid, {}, [], ["The car starts 200 units before it."])
+        mover = relocate.Mover(here["centre"], there["centre"], 0.0)
+        plan = relocate.Plan(new_schedule, moved_grid, {}, [], ["The car starts 200 units before it."], mover)
         commit = Mock(return_value=True)
         with patch.object(window, "commit_schedule", commit), \
                 patch.object(start_tab.rl, "relocate", return_value=plan) as moved, \
@@ -365,13 +367,66 @@ class StartTabTests(NativeEventGuiTests):
             tab.move_level()
             self.assertIs(moved.call_args.args[3], here)  # the level's own junction is the nearest one
             self.assertIn("from J0 to J1", ask.call_args.args[1])
+            self.assertIn("camera of the score screen move with the level", ask.call_args.args[1])
             self.assertIs(commit.call_args.args[0], new_schedule)
             self.assertEqual(tab.grid, moved_grid)
-            self.assertIn("whole level was moved to J1", tab.warning.cget("text"))
+            self.assertEqual(tab.moved, start_tab.LevelMove("J1", (mover,), old_schedule))
+            self.assertIn("whole level was moved to J1, with its traffic and its intro and score cameras",
+                          tab.warning.cget("text"))
             tab.reset()
             self.assertIs(commit.call_args.args[0], old_schedule)  # the traffic is put back too
         self.assertEqual(tab.grid, self.grid)
         self.assertIsNone(tab.moved_to)
+
+    def test_the_cameras_take_every_move_and_the_move_survives_switching_events(self):
+        from editor import start_tab
+        from resources import relocate
+        from resources.traffic_waves import WaveSchedule
+        tab, window = self.tab, self.window
+        here = {"centre": (110.0, 3.8, 30.0), "paths": [0, 1], "used_by": ["x"], "nearest": 0.0, "label": "J0"}
+        there = {"centre": (900.0, 0.0, 30.0), "paths": [2, 3], "used_by": [], "nearest": 790.0, "label": "J1"}
+        far = {"centre": (900.0, 0.0, 900.0), "paths": [4, 5], "used_by": [], "nearest": 870.0, "label": "J2"}
+        tab._junctions = {"J0": here, "J1": there, "J2": far}
+        before, middle, after = (WaveSchedule((), (), {name: 0}) for name in ("BEFORE", "MIDDLE", "AFTER"))
+        window.schedule = before
+        first = relocate.Mover(here["centre"], there["centre"], 0.0)
+        second = relocate.Mover(there["centre"], far["centre"], math.pi / 2)
+        plans = [relocate.Plan(middle, self.sg.place_start(self.grid, (800.0, 0.0, 30.0), (1.0, 0.0, 0.0)),
+                               {}, [], [], first),
+                 relocate.Plan(after, self.sg.place_start(self.grid, (900.0, 0.0, 800.0), (0.0, 0.0, 1.0)),
+                               {}, [], [], second)]
+
+        def commit(schedule, *_args):
+            window.schedule = schedule
+            return True
+
+        with patch.object(window, "commit_schedule", side_effect=commit), \
+                patch.object(start_tab.rl, "relocate", side_effect=plans), \
+                patch.object(start_tab.messagebox, "askyesno", return_value=True):
+            tab.junction.set("J1")
+            tab.move_level()
+            with patch.object(tab, "_own_junction", return_value=there):
+                tab.junction.set("J2")
+                tab.move_level()
+        moved = start_tab.LevelMove("J2", (first, second), before)    # the waves from before the first move
+        self.assertEqual(tab.moved, moved)
+        key = window.event.key
+        options = window._export_plan(window.event, window.get_draft(), window.initial)[2]
+        self.assertEqual(options["camera_moves"], (first, second))
+        self.assertEqual(options["level"], window.numbers[key])
+        # Another event and back: the move is part of the event's draft.
+        for other in ((self.a.key, self.b.key)[key == self.a.key], key):
+            window.event_list.selection_set(other)
+            self.root.update()
+            window.select()
+            self.assertEqual(window.event.key, other)
+        self.assertEqual(tab.moved, moved)
+        self.assertIs(window.schedule, after)
+        with patch.object(window, "commit_schedule", side_effect=commit):
+            tab.reset()
+        self.assertIs(window.schedule, before)     # Undo all still finds the waves from before the move
+        self.assertIsNone(tab.moved)
+        self.assertEqual(tab.grid, self.grid)
 
     def test_the_junction_note_names_the_road_in_or_warns_about_the_barrier(self):
         from editor import start_tab

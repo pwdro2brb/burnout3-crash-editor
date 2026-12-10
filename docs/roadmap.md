@@ -33,6 +33,8 @@ The GitHub issues hold the completion criteria and results as the research advan
    towards higher sections through consecutive ones, as in every original level, and
    the play test of `New places test 4 - levels 2, 4 and 26.iso` worked (U-0008 closed).
    The earlier "map glitch" was only the copied start and pickups (U-0005 closed).
+   The level's intro and score cameras (`DATA/INTRO.KFS`, `DATA/AFTER.KFS`) now move with
+   it too; before, they stayed at the old place.
 3. **Crash on a track without Crash events** (M and P tracks): works in the emulator as
    a research prototype (`scripts/resources/track_transfer.py`, U-0006 answered). The
    level takes the place of the track's online race stage, with a Crash traffic block

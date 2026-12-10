@@ -113,20 +113,6 @@ def level_schedule():
     return WaveSchedule((first, later), tuple(TrafficSource((k,), (0,)) for k in range(8)), {"COMPCAR14": 0})
 
 
-def camera_file(paths):
-    """A KFS camera file: (key, size, offset) entries, each path's data at 0x800 + offset: (1, frames,
-    frames * 0x20, x), then 0x20-byte frames with the camera point at +4."""
-    data = bytearray(tt.CAMERA_DATA)
-    struct.pack_into("<I", data, 0, len(paths))
-    chunks = bytearray()
-    for number, (key, points, x) in enumerate(paths):
-        chunk = struct.pack("<3If", 1, len(points), 0x20 * len(points), x) + b"".join(
-            struct.pack("<I3f4f", 7 + k, *point, 0.25, 0.5, 0.75, 1.0) for k, point in enumerate(points))
-        struct.pack_into("<QII", data, 8 + 16 * number, key, len(chunk), len(chunks))
-        chunks += chunk
-    return bytes(data + chunks)
-
-
 def junctions():
     old = min(jn.find_junctions(places.ROADS), key=lambda j: math.dist(j["centre"], (0, 0, 0)))
     return old, jn.find_junctions(NEW_ROADS)[0]
@@ -307,37 +293,6 @@ class TrackTransferTests(unittest.TestCase):
             tt.retarget_slot(bytes(len(stagehed)), prgdata, old_pair, TRACK)
         with self.assertRaisesRegex(ValueError, "not at a row's stage pair"):
             tt.retarget_slot(bytes(8) + stagehed[:-8], prgdata, old_pair, TRACK)
-
-    def test_the_second_camera_is_found_by_the_level_number(self):
-        self.assertEqual(tt.after_key(3), encode_identifier("000000000003"))
-        self.assertEqual(tt.after_key(100), encode_identifier("000000000100"))
-        for level in (0, 101):
-            with self.assertRaisesRegex(ValueError, "1 to 100"):
-                tt.after_key(level)
-
-    def test_both_cameras_move_with_the_level(self):
-        mover = rl.Mover((0.0, 0.0, 0.0), (5000.0, 10.0, 0.0), math.pi / 2)
-        kfs = camera_file(((KEY, ((10.0, 2.0, 0.0), (0.0, 3.0, 20.0)), 0.0),
-                           (tt.after_key(7), ((1.0, 1.0, 1.0),), 20.0)))
-        moved = tt.move_camera(kfs, KEY, mover)
-        points = [tt.CAMERA_DATA + 0x10 + 0x20 * k + 4 for k in range(2)]
-        for at, expected in zip(points, ((5000.0, 12.0, 10.0), (4980.0, 13.0, 0.0))):
-            for value, want in zip(struct.unpack_from("<3f", moved, at), expected):
-                self.assertAlmostEqual(value, want, places=3)
-        changed = {i for i, (a, b) in enumerate(zip(kfs, moved)) if a != b}
-        self.assertLessEqual(changed, {i for at in points for i in range(at, at + 12)})   # positions only
-        second = tt.CAMERA_DATA + 0x50                     # the second path follows the first (0x10 + 2 * 0x20)
-        after = tt.move_camera(kfs, tt.after_key(7), mover)
-        self.assertEqual(struct.unpack_from("<3If", after, second), (1, 1, 0x20, 20.0))
-        for value, want in zip(struct.unpack_from("<3f", after, second + 0x14), (4999.0, 11.0, 1.0)):
-            self.assertAlmostEqual(value, want, places=3)
-        self.assertEqual(after[:second], kfs[:second])
-        with self.assertRaisesRegex(ValueError, "no path for this level"):
-            tt.move_camera(kfs, tt.after_key(8), mover)
-        broken = bytearray(kfs)
-        struct.pack_into("<I", broken, tt.CAMERA_DATA, 2)
-        with self.assertRaisesRegex(ValueError, "researched layout"):
-            tt.move_camera(bytes(broken), KEY, mover)
 
 
 if __name__ == "__main__":
