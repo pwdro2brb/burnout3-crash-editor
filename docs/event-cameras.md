@@ -86,7 +86,19 @@ Two files in `DATA` hold scripted camera paths, in the same layout:
 A file starts with its path count, then 16-byte entries (8-byte key, size, offset); a
 path's data is at `0x800 + offset`. A path is `(1, frames, frames × 0x20, x)` followed by
 0x20-byte keyframes with the camera point at `+4`; `x` is 0, or 20.0 for levels 23, 41
-and 46 in `AFTER.KFS`. The other fields of a keyframe are not understood. To put a level
-on another track, `track_transfer.move_camera` moves the points of both paths with the
-level and keeps everything else, so a path can pass through scenery at its new place
-(Marina Mayhem's intro goes through palm leaves).
+and 46 in `AFTER.KFS`. A keyframe starts with a float that never decreases along the
+path: in `INTRO.KFS` it is 0 at the first keyframe and reads like seconds (Corner Chaos:
+0, 4, 5, 7, 8, 9, 10, 12; the last keyframe of a level at 9 to 18); in `AFTER.KFS` it
+often repeats over runs of keyframes. The four words at `+0x10` are not understood; they
+are not the streaming section of the camera point. The last path of each file (level
+100's) declares a whole 0x800-byte sector, but the file ends right after its keyframes.
+
+`scripts/resources/camera_paths.py` reads and moves these paths. **Move the whole level
+to** in the editor moves both paths of the level with it, with the same turn and shift as
+its start and pickups (each move in turn when the level was moved more than once), and so
+does putting a level on another track (`track_transfer`). Only the points move and
+everything else stays, so a path keeps the shape it had at the old place and can pass
+through scenery at the new one (Marina Mayhem's intro goes through palm leaves). In the
+user's play test of Corner Chaos moved from J6 to J4 of EU_C1_V1, both cameras followed
+the level, but depending on the level the copied movement looks wrong at the new place.
+Levels moved with the editor before December 2026 kept both cameras at the old place.

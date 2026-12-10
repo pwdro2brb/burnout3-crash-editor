@@ -1,7 +1,7 @@
 """The "Start and pickups" tab: the car's start, the bonus pickups and the ramps of an event."""
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import math
 import struct
 import tkinter as tk
@@ -17,7 +17,8 @@ from resources import stream_sections as ss
 HELP = ("Where the car starts, the bonus pickups and the ramps of this event. Select a row, click "
         "\"Place on map\" and click a road: pickups float above it, the start and ramps face along "
         "it (Flip turns them around). Pickups in grey do not appear in a normal Crash. \"Move the whole "
-        "level\" takes the start, pickups, ramps and traffic to another junction (green rings: no level there).")
+        "level\" takes the start, pickups, ramps, traffic and the intro and score cameras to another junction "
+        "(green rings: no level there).")
 KIND_SHORT = ("B", "$", "$$", "$$$", "S", "x2", "x4", "G", "St")
 KIND_COLOURS = ("#2e86de", "#2a9d8f", "#2a9d8f", "#2a9d8f", "#5d6b7b", "#e9a03b", "#d1495b", "#8e5bd0", "#5d6b7b")
 MODE_NAMES = {1: "normal", 2: "A", 4: "B"}
@@ -27,6 +28,16 @@ PICK_RADIUS = 14    # pixels
 
 def _modes_text(mask):
     return ", ".join(name for bit, name in MODE_NAMES.items() if mask & bit) or "none"
+
+
+@dataclass(frozen=True)
+class LevelMove:
+    """What "Move the whole level" did to an event: the junction it went to last, the movers of
+    every move in order (the export moves the intro and score cameras with them) and the traffic
+    waves from before the first move (Undo all puts them back)."""
+    to: str
+    movers: tuple
+    waves_before: object
 
 
 class StartTab:
@@ -47,8 +58,8 @@ class StartTab:
         self._junctions = {}
         self._junction_cache = {}
         self._section_cache = {}
-        self.moved_to = None
-        page = ttk.Frame(tabs, style="Card.TFrame", padding=12)
+        self.moved = None
+        page =ttk.Frame(tabs, style="Card.TFrame", padding=12)
         page.columnconfigure(0, weight=1)
         page.rowconfigure(1, weight=1)
         tabs.add(page, text="Start and pickups")
@@ -136,13 +147,12 @@ class StartTab:
 
     # --- data -------------------------------------------------------------------
 
-    def load(self, event, track, initial, grid=None, copied_from=None):
-        """Show ``event``; ``initial`` is its grid on disk, ``grid``/``copied_from`` the draft."""
+    def load(self, event, track, initial, grid=None, copied_from=None, moved=None):
+        """Show ``event``; ``initial`` is its grid on disk, ``grid``/``copied_from``/``moved`` the draft."""
         self.event, self.track, self.initial = event, track, initial
         self.grid = grid if grid is not None else initial
         self.copied_from = copied_from
-        self.moved_to = None
-        self._before_move = None
+        self.moved = moved
         self.selected = ("start",) if self.grid is not None else None
         self.placing = False
         self.view = None
@@ -247,7 +257,12 @@ class StartTab:
         self.load(None, None, None)
 
     def draft(self):
-        return self.grid, self.copied_from
+        return self.grid, self.copied_from, self.moved
+
+    @property
+    def moved_to(self):
+        """The junction "Move the whole level" took the level to last, or None."""
+        return self.moved.to if self.moved is not None else None
 
     def _set(self, grid, message=None):
         try:
@@ -293,8 +308,9 @@ class StartTab:
                                                        if self.copied_from else ""))
         moved = math.dist(grid.position, self.initial.position) if self.initial is not None else 0.0
         if self.moved_to:
-            text = (f"⚠ The whole level was moved to {self.moved_to}, traffic included. The event's other "
-                    "tables stay at its old place (their purpose is unknown), so play it to check.")
+            text = (f"⚠ The whole level was moved to {self.moved_to}, with its traffic and its intro and score "
+                    "cameras. The event's other tables stay at its old place (their purpose is unknown), so play "
+                    "it to check.")
         elif moved > FAR_START:
             text = (f"⚠ The start is {moved:.0f} units from this event's own start. The car and the pickups go "
                     "there, but the traffic waves stay where they are: give the lanes near the new start some "
@@ -487,8 +503,10 @@ class StartTab:
         before = sum(len(l.vehicles) for w in window.schedule.waves for l in w.lanes)
         after = sum(len(l.vehicles) for w in plan.schedule.waves for l in w.lanes)
         summary = (f"Move the level from {old['label']} to {target['label']}?\n\n" + "\n".join(plan.notes) +
-                   f"\n{after} of {before} vehicles keep their place around the junction. The other tables of the "
-                   "event stay where they were (their purpose is unknown), so this is experimental: play it.")
+                   f"\n{after} of {before} vehicles keep their place around the junction.\n\nThe intro camera "
+                   "and the camera of the score screen move with the level. Their paths keep their shape, so at "
+                   "the new place they can pass through a building or a tree. The other tables of the event stay "
+                   "where they were (their purpose is unknown), so this is experimental: play it.")
         if not messagebox.askyesno("Move the whole level", summary, parent=self.page):
             return
         previous = self.grid
@@ -499,9 +517,10 @@ class StartTab:
             self.grid = previous
             return
         self.view = None
-        self.moved_to = target["label"]
-        if self._before_move is None:
-            self._before_move = schedule_before
+        # Each move starts from where the last one left the level, so the cameras take them all in turn.
+        last = self.moved
+        self.moved = LevelMove(target["label"], (*(last.movers if last else ()), plan.mover),
+                               last.waves_before if last else schedule_before)
         self.refresh()
 
     def reset(self):
@@ -509,11 +528,10 @@ class StartTab:
             return
         self.copied_from = None
         self.view = None
-        if self.moved_to and self._before_move is not None:
+        if self.moved is not None:
             # The move also changed the waves: put them back as they were before it.
-            self.window.commit_schedule(self._before_move, "w0", "Traffic waves are back to before the move.")
-        self.moved_to = None
-        self._before_move = None
+            self.window.commit_schedule(self.moved.waves_before, "w0", "Traffic waves are back to before the move.")
+        self.moved = None
         self._set(self.initial, "Start, pickups and ramps are back to the original.")
 
     # --- map --------------------------------------------------------------------

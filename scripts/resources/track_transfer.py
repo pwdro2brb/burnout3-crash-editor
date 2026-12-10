@@ -30,10 +30,9 @@ one car, one lap) and two new resources in the room of its old traffic block:
 * the level's **resource 0** (start, pickups, ramps, race gates) in the last sector,
   moved to the new place.
 
-The level's two cameras move the same way: the intro (DATA/INTRO.KFS, found by the event
-key) and a second camera path in DATA/AFTER.KFS, found by the level number (1-100, as a
-12-digit identifier; each of its 100 paths passes within 63 units of its level's pickups).
-Only positions move: the integers of each keyframe are not understood, so they stay.
+The level's two cameras move the same way (resources/camera_paths.py): the intro
+(DATA/INTRO.KFS, found by the event key) and the score screen's camera (DATA/AFTER.KFS, found
+by the level number).
 """
 from __future__ import annotations
 
@@ -41,6 +40,7 @@ from dataclasses import dataclass
 import struct
 
 from editor.catalog import encode_identifier
+from resources.camera_paths import after_key, move_camera  # noqa: F401 (a transfer moves both cameras)
 from resources.traffic_waves import TRAM_TYPE
 
 SECTOR = 0x800
@@ -61,7 +61,6 @@ GROUP_RECORD = struct.Struct("<Q4I")
 GROUP_AUX = (100, 0, 1, 0)
 PHYSICAL_ORDER = (0, 1, 3, 4, 2, 5)
 GATES = 0x1E0                   # resource 0: four 0x20-byte race gates (point, radius, direction)
-CAMERA_DATA = 0x800             # INTRO.KFS and AFTER.KFS: an entry's data is at 0x800 + its offset
 
 
 def _u32(data, offset):
@@ -257,31 +256,3 @@ def retarget_slot(stagehed: bytes, prgdata: bytes, old_pair: tuple[int, int], tr
         results.append(data[:position] + new + data[position + len(old):])
     return results[0], results[1]
 
-
-def after_key(level: int) -> int:
-    """The AFTER.KFS key of a level (1-100): its number as a 12-digit identifier."""
-    if not 1 <= level <= 100:
-        raise ValueError("Level numbers run from 1 to 100.")
-    return encode_identifier(f"{level:012d}")
-
-
-def move_camera(kfs: bytes, key: int, mover) -> bytes:
-    """A camera file (INTRO.KFS by event key, AFTER.KFS by ``after_key``) with the keyframes
-    of ``key`` moved like the level (``mover`` from relocate; positions only)."""
-    count = _u32(kfs, 0)
-    data = bytearray(kfs)
-    for index in range(count):
-        entry_key, size, offset = struct.unpack_from("<QII", kfs, 8 + 16 * index)
-        if entry_key != key:
-            continue
-        chunk = CAMERA_DATA + offset
-        # (1, frames, frames * 0x20, x): x is 0, or 20.0 in three AFTER.KFS paths; it stays.
-        one, frames, length = struct.unpack_from("<3I", kfs, chunk) if chunk + 0x10 <= len(kfs) else (0,) * 3
-        if one != 1 or not frames or length != 0x20 * frames or 0x10 + length > size or chunk + size > len(kfs):
-            raise ValueError("The camera path of this level is not in the researched layout.")
-        for frame in range(frames):
-            at = chunk + 0x10 + 0x20 * frame
-            point = struct.unpack_from("<3f", kfs, at + 4)
-            struct.pack_into("<3f", data, at + 4, *mover.point(point))
-        return bytes(data)
-    raise ValueError("The camera file has no path for this level.")

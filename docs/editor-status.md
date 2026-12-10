@@ -52,6 +52,7 @@ Trailers have a separate visual argument, preserved by the editor. Details in
 | 05/12/2026 (barrier at new places) | 565 distributable (3 skipped) | user confirmed the map loads at the new places and found the red barrier before the junction; moved levels now drive in towards higher section numbers through consecutive sections, as in the originals; the Start tab names the road in |
 | 05/12/2026 (new places played) | 565 distributable (3 skipped) | user played the fourth test ISO and everything worked; the red barrier also shows in races, so it is not part of Crash mode |
 | 07/12/2026 (Crash on race-only tracks) | 576 distributable (3 skipped) | research module, not in the editor yet: a level takes a race-only track's online race stage; Trailer Trash (US_P1_V1) and Marina Mayhem (US_M1_V1) played to the results in PCSX2 and an offline race on the edited track still ran |
+| 09/12/2026 (cameras follow a moved level) | 580 distributable (3 skipped) | the user's Corner Chaos ISO (moved J6 → J4) left the intro and score cameras at the old place; **Move the whole level to** now moves both camera paths (INTRO.KFS, AFTER.KFS) and the export writes them; the move stays in the event's draft, so Undo all also works after switching events; level 100's camera paths are read too; the user played the camera test ISO: both cameras followed the level, but depending on the level the copied path looks wrong at the new place, since it repeats the original movement |
 
 "Private" tests use local captures of game memory and are not distributed.
 
