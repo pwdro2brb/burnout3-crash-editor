@@ -18,6 +18,7 @@ per-wave records, +0xAC) and resource 0's race gates at +0x1E0.
 """
 from __future__ import annotations
 
+import collections
 from dataclasses import dataclass, replace
 import math
 
@@ -33,6 +34,11 @@ AGAINST = "the drive would run against the track's streaming sections (the game'
 
 MATCH_DISTANCE = 30.0   # a lane must land within this many units of a road at the new junction
 MATCH_COS = 0.7         # and run within ~45 degrees of that road's direction
+RAIL_STEP = 5.0         # units between the points of a camera rail
+RAIL_BEHIND = 40.0      # a camera rail starts this far behind the car's start
+RAIL_AHEAD = 150.0      # and ends this far past the junction
+RAIL_ONWARD = 60.0      # past the junction the rail needs at least this much road (the score camera looks 40 ahead)
+CEILING = 4.0           # a road at least this far over a rail point is a bridge the cameras must pass under
 JUNCTION_REACH = 45.0   # a road takes part in a junction when it passes this close to its centre
 ROLE_ANGLE = math.radians(35)  # a lane's new road must cross at about the same angle to the approach
 
@@ -45,6 +51,7 @@ class Plan:
     dropped: list
     notes: list
     mover: object = None   # turns and moves points from the old junction to the new one
+    rail: tuple = None     # (points, start, junction, clearances): the road the cameras follow there (camera_rail)
 
 
 def _geometry(path):
@@ -172,6 +179,82 @@ def entry_roads(grid, roads, old_junction, new_junction, sections=None, *, new_r
                                           _mover(option, old_dir, old_junction, new_junction))
             result.append((option[0]["id"], option[1], ok))
     return result
+
+
+def _length(path):
+    return (path.get("control_distances") or [0.0])[-1]
+
+
+def _clearances(roads, points, cell=20.0):
+    """For each of ``points``, how far over it the lowest road surface at least CEILING higher lies
+    (a bridge or an upper level; None where there is none). A road covers its half-width around its
+    centre line (the median of its preview samples; 5 units without them)."""
+    xs, zs = [p[0] for p in points], [p[2] for p in points]
+    box = (min(xs) - 50.0, max(xs) + 50.0, min(zs) - 50.0, max(zs) + 50.0)
+    cells = collections.defaultdict(list)
+    for path in roads["paths"]:
+        centers = path.get("control_centers") or []
+        widths = sorted(math.dist(a, b) / 2 for a, b in zip(path.get("left") or [], path.get("right") or []))
+        half = widths[len(widths) // 2] if widths else 5.0
+        for a, b in zip(centers, centers[1:]):
+            low_x, high_x, low_z, high_z = min(a[0], b[0]), max(a[0], b[0]), min(a[2], b[2]), max(a[2], b[2])
+            if high_x < box[0] or low_x > box[1] or high_z < box[2] or low_z > box[3]:
+                continue
+            for cx in range(int((low_x - half) // cell), int((high_x + half) // cell) + 1):
+                for cz in range(int((low_z - half) // cell), int((high_z + half) // cell) + 1):
+                    cells[(cx, cz)].append((a, b, half))
+    result = []
+    for p in points:
+        lowest = None
+        for a, b, half in cells.get((int(p[0] // cell), int(p[2] // cell)), ()):
+            ex, ez = b[0] - a[0], b[2] - a[2]
+            length2 = ex * ex + ez * ez
+            t = 0.0 if length2 <= 1e-12 else max(0.0, min(1.0, ((p[0] - a[0]) * ex + (p[2] - a[2]) * ez) / length2))
+            if math.hypot(a[0] + t * ex - p[0], a[2] + t * ez - p[2]) > half:
+                continue
+            gap = a[1] + t * (b[1] - a[1]) - p[1]
+            if gap >= CEILING and (lowest is None or gap < lowest):
+                lowest = gap
+        result.append(lowest)
+    return tuple(result)
+
+
+def camera_rail(roads, path, start, cross, junction, direction):
+    """The road the intro and score cameras follow at a level's place: (points, start, junction, clearances).
+
+    ``points`` are road centre points every RAIL_STEP units along the car's road ``path``, from
+    RAIL_BEHIND units before the car's start (``start``, a distance along ``path``) to RAIL_AHEAD
+    units past ``junction`` (whose distance along ``path`` is ``cross``); ``start`` and ``junction``
+    in the result are their distances along the rail (horizontal). Where the car's road ends less
+    than RAIL_ONWARD units past the junction, the rail turns there onto the road out of the junction
+    that keeps closest to ``direction`` (the car's heading at the junction), if one turns less than
+    about 120 degrees. ``clearances`` (_clearances) say where a bridge passes over the rail.
+    """
+    end = min(_length(path), cross + RAIL_AHEAD)
+    first = max(0.0, start - RAIL_BEHIND)
+    marks = (start, cross, end)
+    steps = (first + RAIL_STEP * k for k in range(int((end - first) // RAIL_STEP) + 1))
+    distances = sorted({*(d for d in steps if all(abs(d - m) > 1e-6 for m in marks)), *marks})
+    points = [tuple(point_at_distance(path, d)) for d in distances]
+    marks = [distances.index(start), distances.index(cross)]
+    if _length(path) - cross < RAIL_ONWARD:
+        best = None
+        for other, at, along in approaches(roads, junction):
+            if other["id"] == path["id"]:
+                continue
+            for sign, room in ((1.0, _length(other) - at), (-1.0, at)):
+                keep = sign * (along[0] * direction[0] + along[1] * direction[1])
+                if room >= 30.0 and keep > -0.5 and (best is None or keep > best[0]):
+                    best = (keep, other, at, sign, room)
+        if best is not None:
+            _, other, at, sign, room = best
+            points = points[:marks[1] + 1]
+            steps = int(min(room, RAIL_AHEAD) // RAIL_STEP)
+            points += [tuple(point_at_distance(other, at + sign * RAIL_STEP * k)) for k in range(2, steps + 1)]
+    along_rail = [0.0]
+    for a, b in zip(points, points[1:]):
+        along_rail.append(along_rail[-1] + math.hypot(b[0] - a[0], b[2] - a[2]))
+    return tuple(points), along_rail[marks[0]], along_rail[marks[1]], _clearances(roads, points)
 
 
 def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, sections=None, *,
@@ -356,4 +439,5 @@ def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, s
                      f"{', '.join('P%d' % p for p in sorted(sourceless))}.")
     if lost_vehicles:
         notes.append(f"{lost_vehicles} vehicles would stand past the end of their new road and were left out.")
-    return Plan(replace(holder, waves=tuple(waves)), new_grid, lane_map, dropped, notes, mover)
+    rail = camera_rail(target_roads, path, cross - lead, cross, new_junction, new_dir)
+    return Plan(replace(holder, waves=tuple(waves)), new_grid, lane_map, dropped, notes, mover, rail)

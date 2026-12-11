@@ -2035,8 +2035,12 @@ class NativeEventsWindow(tk.Toplevel):
             if grid_from is not None:
                 options["start_grid_from"] = self.events[grid_from]
         if moved is not None:
-            # "Move the whole level": the intro and score cameras follow it.
-            options.update(camera_moves=moved.movers, level=self.numbers.get(event.key))
+            # "Move the whole level": the intro and score cameras follow the car's road at the new place
+            # (or, for a move without one, the level's turns and shifts).
+            if moved.rail is not None:
+                options.update(camera_rail=moved.rail, level=self.numbers.get(event.key))
+            else:
+                options.update(camera_moves=moved.movers, level=self.numbers.get(event.key))
         return orders, goals, options
 
     def export(self, to_iso):

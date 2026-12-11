@@ -70,7 +70,9 @@ both lists.
 Update (December 2026): `DATA/AFTER.KFS` holds one camera path per level that passes over
 the level's place (below). When two levels were moved to other tracks with their
 `AFTER.KFS` paths, the score camera after the crash showed the wrecks at the new places.
-So the tally camera most likely follows that path (inferred; the camera was not traced).
+The game's code builds the score camera from that path's points (below; read in Ghidra,
+the camera was not traced). It runs only over the stretch of the path near the crashed
+cars, to 16 units past the last, which fits the early stop described above.
 
 ## Camera paths: INTRO.KFS and AFTER.KFS
 
@@ -85,20 +87,84 @@ Two files in `DATA` hold scripted camera paths, in the same layout:
 
 A file starts with its path count, then 16-byte entries (8-byte key, size, offset); a
 path's data is at `0x800 + offset`. A path is `(1, frames, frames × 0x20, x)` followed by
-0x20-byte keyframes with the camera point at `+4`; `x` is 0, or 20.0 for levels 23, 41
-and 46 in `AFTER.KFS`. A keyframe starts with a float that never decreases along the
-path: in `INTRO.KFS` it is 0 at the first keyframe and reads like seconds (Corner Chaos:
-0, 4, 5, 7, 8, 9, 10, 12; the last keyframe of a level at 9 to 18); in `AFTER.KFS` it
-often repeats over runs of keyframes. The four words at `+0x10` are not understood; they
-are not the streaming section of the camera point. The last path of each file (level
-100's) declares a whole 0x800-byte sector, but the file ends right after its keyframes.
+0x20-byte keyframes; `x` is 0, or 20.0 for levels 23, 41 and 46 in `AFTER.KFS`. The last
+path of each file (level 100's) declares a whole 0x800-byte sector, but the file ends
+right after its keyframes.
 
-`scripts/resources/camera_paths.py` reads and moves these paths. **Move the whole level
-to** in the editor moves both paths of the level with it, with the same turn and shift as
-its start and pickups (each move in turn when the level was moved more than once), and so
-does putting a level on another track (`track_transfer`). Only the points move and
-everything else stays, so a path keeps the shape it had at the old place and can pass
-through scenery at the new one (Marina Mayhem's intro goes through palm leaves). In the
-user's play test of Corner Chaos moved from J6 to J4 of EU_C1_V1, both cameras followed
-the level, but depending on the level the copied movement looks wrong at the new place.
-Levels moved with the editor before December 2026 kept both cameras at the old place.
+The game's code (SLUS_210.50, read in Ghidra) reads a keyframe as:
+
+| Offset | Field |
+| --- | --- |
+| `+0x00` | time: the camera reaches the keyframe at this time. In `INTRO.KFS` it is 0 at the first keyframe and 9 to 18 at the last, like seconds (Corner Chaos: 0, 4, 5, 7, 8, 9, 10, 12); in `AFTER.KFS` it often repeats over runs of keyframes |
+| `+0x04` | camera point (x, y, z) |
+| `+0x10` | camera rotation, a quaternion packed in one word (below) |
+| `+0x14` | flags: bit 31 marks a keyframe; bits 0–3 what it is placed in (0 the world, 1 and 2 an object); bits 4–7 how the camera goes on (0 holds, then cuts to the next keyframe; 1 and 2 move to it over the time between them); bits 8–9 and 10–11 signal the game (`INTRO.KFS` sets 2 in bits 10–11 of each last keyframe) |
+| `+0x18` | object (byte; 0 in every keyframe) |
+| `+0x19` | field of view (byte; degrees = byte × 120 / 255, most often 190 = 89°) |
+
+Every keyframe of both files is placed in the world, so none is tied to a car. The
+rotation word (`FUN_00446a90`): bits 14–31 are a point n of an octant of the sphere, ring
+k = ⌊√n⌋ with θ = 90° × k / 511 and φ = 90° × (n − k²) / 2k; bits 0–9 are |w| × 1023;
+with r = √(1 − w²), x = r sin φ and y = r cos θ, and z is what the unit length leaves;
+bits 10–13 negate x, y, z and w. The game builds the camera matrix (rows right, up, at,
+position) from it, and the camera looks along *at*. On the game's data, the *at* axis of
+the intro keyframes points at the player's start or at the pickups (median 17° off the
+nearer of the two); the other axes do not.
+
+The intro camera plays these keyframes. The score camera (`FUN_00446300`) uses only the
+points of its `AFTER.KFS` path: it runs along them as a curve and looks at the point 40
+units further on, 4 units lower. The stretch it runs goes from 40 units before to 16 after
+the part of the curve nearest a list of cars, read as the cars of the crash
+(`FUN_00353780`). The time, rotation and field of view of its keyframes are not read.
+
+`scripts/resources/camera_paths.py` reads, moves and makes these paths.
+
+## Road cameras for a moved level
+
+**Move the whole level to** in the editor lays both paths of the level along the car's
+road at the new place (`follow_rail`), from the camera rail that comes with the move
+(`resources/relocate.camera_rail`):
+
+- **The rail** is the car's road from 40 units behind its start to 150 units past the
+  junction, a point every 5 units. Where the car's road ends less than 60 units past the
+  junction, the rail goes on along the road out of the junction that turns least (32 of
+  327 sampled moves). It also records where another road passes at least 4 units over it
+  (a bridge or an upper level).
+- **The intro** keeps its number of keyframes and their times. It flies along the rail
+  from 20 units behind the car to 25 units before the junction at an even speed (at most
+  45 units a second: from a far start it begins nearer the junction), rising from 5 to 8
+  units over the road. Each keyframe looks 40 units ahead along the road, the last ones at
+  the junction, without roll. Every keyframe but the last blends into the next (flags
+  `0x80000020`, the game's most common), the last keeps its flags, which end the intro, and
+  all take the field of view the level's intro used most.
+- **The score camera's** keyframes are spread along the rail from 160 units before the
+  junction to 100 units past it, 7 units over the road; the game chooses the stretch near
+  the wrecks itself. Time, flags and field of view stay.
+- **Under a bridge** both fly lower: 2.5 units under the bridge's road, and at least 1.5
+  over their own.
+
+On the 327 sampled moves, every keyframe is over its road, 4.2 to 8.1 units above it
+(intro) and 4.9 to 7.1 (score camera). None is inside a bridge deck or under a road with
+no road below it; for the moved paths, 17 moves (intro) and 48 (score camera) had such a
+point. The camera's up axis stays up and it looks between 17° down and 11° up (the
+game's intros: 18° down to 6° up for 90 % of the keyframes). In the user's Cliff Hanger
+moved from J0 to J3 of EU_C3_V1, none of the moved keyframes (0 of 6 intro, 0 of 16 score)
+was within 10 units of a road; all the road-camera keyframes are over it. Not checked:
+buildings, trees and tunnel ceilings over the road, since the track's roads are all the
+editor knows of the scenery. The user played the Cliff Hanger test ISO and both cameras
+worked.
+
+Before road cameras, the editor moved both paths with the level: each point moved and each
+rotation turned with it (`move_camera`; the packing keeps the turn within about 2°). The
+first version (PR #20) moved only the points, so after a move that turns the level the
+intro camera looked off by the move's angle (31° in the Corner Chaos test). A moved path
+keeps the shape it had at the old place, and the game's paths are made for their place.
+At their own place, 96 % of the intro points and 97 % of the score points are over a road
+or within 10 units of one, and low: a median of 3.7 and 6 units above the road. After the
+moves the Move button would make (327 sampled), only 38 % and 43 % are, so a moved path
+often runs through buildings, walls or trees (Marina Mayhem's intro goes through palm
+leaves), empty space or the ground. In the user's play tests both cameras followed the
+level but looked wrong at the new place: in Corner Chaos moved from J6 to J4 of EU_C1_V1,
+12 of the score camera's 20 points are away from the roads there, and at other new places
+the cameras showed empty space or the ground from below. Levels moved with the editor
+before December 2026 kept both cameras at the old place.

@@ -359,7 +359,8 @@ class StartTabTests(NativeEventGuiTests):
         old_schedule.waves = new_schedule.waves = ()
         window.schedule = old_schedule
         mover = relocate.Mover(here["centre"], there["centre"], 0.0)
-        plan = relocate.Plan(new_schedule, moved_grid, {}, [], ["The car starts 200 units before it."], mover)
+        rail = (((700.0, 0.0, 30.0), (900.0, 0.0, 30.0)), 0.0, 200.0)
+        plan = relocate.Plan(new_schedule, moved_grid, {}, [], ["The car starts 200 units before it."], mover, rail)
         commit = Mock(return_value=True)
         with patch.object(window, "commit_schedule", commit), \
                 patch.object(start_tab.rl, "relocate", return_value=plan) as moved, \
@@ -367,10 +368,10 @@ class StartTabTests(NativeEventGuiTests):
             tab.move_level()
             self.assertIs(moved.call_args.args[3], here)  # the level's own junction is the nearest one
             self.assertIn("from J0 to J1", ask.call_args.args[1])
-            self.assertIn("camera of the score screen move with the level", ask.call_args.args[1])
+            self.assertIn("camera of the score screen get new paths along the car's road", ask.call_args.args[1])
             self.assertIs(commit.call_args.args[0], new_schedule)
             self.assertEqual(tab.grid, moved_grid)
-            self.assertEqual(tab.moved, start_tab.LevelMove("J1", (mover,), old_schedule))
+            self.assertEqual(tab.moved, start_tab.LevelMove("J1", (mover,), old_schedule, rail))
             self.assertIn("whole level was moved to J1, with its traffic and its intro and score cameras",
                           tab.warning.cget("text"))
             tab.reset()
@@ -391,10 +392,12 @@ class StartTabTests(NativeEventGuiTests):
         window.schedule = before
         first = relocate.Mover(here["centre"], there["centre"], 0.0)
         second = relocate.Mover(there["centre"], far["centre"], math.pi / 2)
+        rails = [(((700.0, 0.0, 30.0), (900.0, 0.0, 30.0)), 0.0, 200.0),
+                 (((900.0, 0.0, 700.0), (900.0, 0.0, 900.0)), 0.0, 200.0)]
         plans = [relocate.Plan(middle, self.sg.place_start(self.grid, (800.0, 0.0, 30.0), (1.0, 0.0, 0.0)),
-                               {}, [], [], first),
+                               {}, [], [], first, rails[0]),
                  relocate.Plan(after, self.sg.place_start(self.grid, (900.0, 0.0, 800.0), (0.0, 0.0, 1.0)),
-                               {}, [], [], second)]
+                               {}, [], [], second, rails[1])]
 
         def commit(schedule, *_args):
             window.schedule = schedule
@@ -408,12 +411,18 @@ class StartTabTests(NativeEventGuiTests):
             with patch.object(tab, "_own_junction", return_value=there):
                 tab.junction.set("J2")
                 tab.move_level()
-        moved = start_tab.LevelMove("J2", (first, second), before)    # the waves from before the first move
+        # The waves from before the first move; the cameras follow the road of the last one.
+        moved = start_tab.LevelMove("J2", (first, second), before, rails[1])
         self.assertEqual(tab.moved, moved)
         key = window.event.key
         options = window._export_plan(window.event, window.get_draft(), window.initial)[2]
-        self.assertEqual(options["camera_moves"], (first, second))
+        self.assertEqual(options["camera_rail"], rails[1])
+        self.assertNotIn("camera_moves", options)
         self.assertEqual(options["level"], window.numbers[key])
+        tab.moved = start_tab.LevelMove("J2", (first, second), before)    # a move without a rail: the movers
+        self.assertEqual(window._export_plan(window.event, window.get_draft(), window.initial)[2]["camera_moves"],
+                         (first, second))
+        tab.moved = moved
         # Another event and back: the move is part of the event's draft.
         for other in ((self.a.key, self.b.key)[key == self.a.key], key):
             window.event_list.selection_set(other)

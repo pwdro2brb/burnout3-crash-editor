@@ -187,6 +187,23 @@ class NativeEditTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"^Example: AFTER\.KFS: The camera file has no path for this level"):
             prepare_changes(self.root, self.event, self.new_order, camera_moves=(mover,), level=6)
 
+    def test_a_moved_level_s_cameras_follow_the_car_s_road(self):
+        from editor.test_camera_paths import STRAIGHT, camera_file
+        from resources import camera_paths as cam
+        key, other = encode_identifier(self.event.key), encode_identifier("1G0003USC2V1")
+        intro = camera_file(((other, ((1.0, 0.0, 1.0),), 0.0), (key, ((10.0, 2.0, 0.0), (20.0, 2.0, 0.0)), 0.0)))
+        after = camera_file(((cam.after_key(5), ((10.0, 2.0, 0.0),) * 3, 20.0),))
+        (self.root / cam.INTRO).write_bytes(intro)
+        (self.root / cam.AFTER).write_bytes(after)
+        plan = prepare_changes(self.root, self.event, GROUPS, camera_rail=STRAIGHT, level=5,
+                               camera_moves=("ignored when there is a rail",))
+        self.assertEqual(set(plan), {cam.INTRO, cam.AFTER})
+        self.assertEqual(plan[cam.INTRO][1], cam.follow_rail(intro, key, STRAIGHT, True))
+        self.assertEqual(plan[cam.AFTER][1], cam.follow_rail(after, cam.after_key(5), STRAIGHT, False))
+        self.assertEqual(cam.points(plan[cam.INTRO][1], other), [(1.0, 0.0, 1.0)])   # another level's intro
+        with self.assertRaisesRegex(ValueError, "level number is needed"):
+            prepare_changes(self.root, self.event, GROUPS, camera_rail=STRAIGHT)
+
     def test_readback_error_leaves_no_partial_copy(self):
         plan = prepare_changes(self.root, self.event, self.new_order, self.new_goals)
         read = Path.read_bytes
