@@ -53,6 +53,43 @@ class RelocateTests(unittest.TestCase):
         self.grid = sg.StartGrid((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (5.0, 0.0, -176.0),
                                  (sg.Pickup(5, 1, (5.0, 1.8, 60.0)),), ())
 
+    def test_the_cameras_get_the_road_the_car_takes(self):
+        plan = rl.relocate(self.schedule, self.grid, ROADS, self.old, self.new, approach=4)  # arrive eastbound
+        points, start, junction, clearances = plan.rail
+        # Along road 4, from 40 units behind the start (176 before the junction) to 150 past the junction.
+        self.assertAlmostEqual(start, 40.0, places=6)
+        self.assertAlmostEqual(junction, 216.0, places=6)
+        self.assertAlmostEqual(points[0][0], 2000 - 216, places=6)
+        self.assertAlmostEqual(points[-1][0], 2150, places=6)
+        self.assertTrue(all(abs(p[2] + 5) < 1e-9 and abs(p[1]) < 1e-9 for p in points))
+        self.assertLessEqual(max(math.dist(a, b) for a, b in zip(points, points[1:])), rl.RAIL_STEP + 1e-9)
+        self.assertEqual(clearances, (None,) * len(points))     # the crossing roads lie at the same height
+
+    def test_the_cameras_know_where_a_bridge_passes_over_their_road(self):
+        east = road(0, (-300, 0, 0), (300, 0, 0))
+        bridge = road(1, (100, 8, -300), (100, 8, 300))         # 8 units over the car's road, 12 wide
+        bridge["left"], bridge["right"] = [(94, 8, -300), (94, 8, 300)], [(106, 8, -300), (106, 8, 300)]
+        level = road(2, (60, 2, -300), (60, 2, 300))            # 2 units higher: the same level, no bridge
+        points, _, _, clearances = rl.camera_rail({"paths": [east, bridge, level]}, east, 100.0, 300.0,
+                                                  {"centre": (0.0, 0.0, 0.0), "paths": [0]}, (1.0, 0.0))
+        self.assertEqual(len(clearances), len(points))
+        under = [(round(p[0]), c) for p, c in zip(points, clearances) if c is not None]
+        self.assertEqual(under, [(95, 8.0), (100, 8.0), (105, 8.0)])
+
+    def test_where_the_car_s_road_ends_the_cameras_go_on_along_the_road_that_turns_least(self):
+        east = road(0, (-300, 0, 0), (0, 0, 0))                       # the car's road ends at the junction
+        roads = {"paths": [east, road(1, (0, 0, -300), (0, 0, 300)), road(2, (0, 0, 0), (212.132, 0, 212.132))]}
+        junction = {"centre": (0.0, 0.0, 0.0), "paths": [0, 1, 2]}
+        points, start, at, _ = rl.camera_rail(roads, east, 100.0, 300.0, junction, (1.0, 0.0))
+        self.assertEqual((start, at), (40.0, 240.0))
+        # North-east turns 45 degrees, north or south 90: the rail goes on north-east for 150 units.
+        self.assertAlmostEqual(points[-1][0], 150 / math.sqrt(2), places=3)
+        self.assertAlmostEqual(points[-1][2], 150 / math.sqrt(2), places=3)
+        # A dead end: the rail stops where the road does.
+        points, _, _, _ = rl.camera_rail({"paths": [east]}, east, 100.0, 300.0, {"centre": (0.0, 0.0, 0.0), "paths": [0]},
+                                      (1.0, 0.0))
+        self.assertEqual(points[-1], (0, 0, 0))
+
     def test_junctions_are_found_and_marked(self):
         self.assertEqual(len(self.junctions), 2)
         self.assertEqual(sorted(self.old["paths"]), [0, 1, 2, 3])

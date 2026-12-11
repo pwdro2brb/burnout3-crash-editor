@@ -81,8 +81,8 @@ python -B scripts/editor/run_editor.py
    road, and place, add, remove or change the bonus pickups (boost, cash, x2, x4…) and
    the ramps; pickups shown in grey only appear in other Crash modes. **Move the whole
    level to** puts the level (start, pickups, ramps, traffic and the intro and score
-   cameras) at another junction of the track, including junctions no level uses (a
-   camera path keeps its shape, so it can pass through scenery there); the car always
+   cameras) at another junction of the track, including junctions no level uses (the
+   intro and score cameras get new paths along the car's road there); the car always
    drives in towards the track's higher streaming sections, through consecutive ones, as in the original
    levels, so the game's red barrier stays behind it (the note under the list names the
    road it takes). In the waves tab, **Duplicate**, **Copy**

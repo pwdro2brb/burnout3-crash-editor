@@ -31,7 +31,7 @@ def _checked_descriptor(data, start, event, values, wrecks):
 def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
                     expected_orders=None, crashbreaker_wrecks=None, waves=None, expected_waves=None,
                     model_swaps=None, model_additions=None, start_grid=None, start_grid_from=None,
-                    expected_start_grid=None, camera_moves=(), level=None, current=None):
+                    expected_start_grid=None, camera_moves=(), camera_rail=None, level=None, current=None):
     """Return relative path -> (source, replacement). Omitted fields retain each original value.
 
     ``waves`` is a WaveSchedule from resources.traffic_waves; ``expected_waves``
@@ -46,9 +46,10 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
     event's whole resource 0, as the play test did; ``expected_start_grid``
     guards against a track file that changed since it was read.
 
-    ``camera_moves`` are the movers of "Move the whole level" (resources/relocate.py), in
-    order: the level's intro camera (DATA/INTRO.KFS) and score camera (DATA/AFTER.KFS, found
-    by ``level``, the level number 1-100) move like its start.
+    ``camera_rail`` is the camera rail of "Move the whole level" (resources/relocate.py): the
+    level's intro camera (DATA/INTRO.KFS) and score camera (DATA/AFTER.KFS, found by ``level``,
+    the level number 1-100) are laid along the car's road at the new place. Without it,
+    ``camera_moves`` (the movers of the moves, in order) move and turn both cameras like the start.
 
     ``current`` chains several events into one export: a dict of relative path ->
     bytes already edited by earlier calls. This call starts from those bytes,
@@ -115,11 +116,14 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
         edited_stage = edited_stage[:stage_pos] + raw + edited_stage[stage_pos + len(raw):]
         edited_track = edited_track[:track_pos] + raw + edited_track[track_pos + len(raw):]
     cameras = {}
-    if camera_moves:
+    if camera_rail is not None or camera_moves:
         if level is None:
             raise ValueError("The level number is needed to move the score camera.")
         try:
-            cameras = cam.move_level_cameras(root, event.key, level, camera_moves, current)
+            if camera_rail is not None:
+                cameras = cam.rail_level_cameras(root, event.key, level, camera_rail, current)
+            else:
+                cameras = cam.move_level_cameras(root, event.key, level, camera_moves, current)
         except ValueError as exc:
             raise ValueError(f"{event.title.strip()}: {exc}") from exc
     camera_originals = {rel: (Path(root) / rel).read_bytes() for rel in cameras}

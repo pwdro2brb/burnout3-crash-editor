@@ -30,9 +30,10 @@ one car, one lap) and two new resources in the room of its old traffic block:
 * the level's **resource 0** (start, pickups, ramps, race gates) in the last sector,
   moved to the new place.
 
-The level's two cameras move the same way (resources/camera_paths.py): the intro
-(DATA/INTRO.KFS, found by the event key) and the score screen's camera (DATA/AFTER.KFS, found
-by the level number).
+The level's two cameras (resources/camera_paths.py): the intro (DATA/INTRO.KFS, found by the
+event key) and the score screen's camera (DATA/AFTER.KFS, found by the level number). follow_rail
+lays them along the car's road at the new place from the plan's camera rail, as the editor's Move
+does; move_camera moves and turns the old paths instead (the test transfers did that).
 """
 from __future__ import annotations
 
@@ -40,7 +41,7 @@ from dataclasses import dataclass
 import struct
 
 from editor.catalog import encode_identifier
-from resources.camera_paths import after_key, move_camera  # noqa: F401 (a transfer moves both cameras)
+from resources.camera_paths import after_key, follow_rail, move_camera  # noqa: F401 (a transfer sets both cameras)
 from resources.traffic_waves import TRAM_TYPE
 
 SECTOR = 0x800

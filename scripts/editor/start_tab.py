@@ -33,11 +33,13 @@ def _modes_text(mask):
 @dataclass(frozen=True)
 class LevelMove:
     """What "Move the whole level" did to an event: the junction it went to last, the movers of
-    every move in order (the export moves the intro and score cameras with them) and the traffic
-    waves from before the first move (Undo all puts them back)."""
+    every move in order, the traffic waves from before the first move (Undo all puts them back)
+    and the camera rail of the last move: the export lays the intro and score cameras along the
+    car's road there (resources/camera_paths.follow_rail)."""
     to: str
     movers: tuple
     waves_before: object
+    rail: tuple = None
 
 
 class StartTab:
@@ -504,9 +506,10 @@ class StartTab:
         after = sum(len(l.vehicles) for w in plan.schedule.waves for l in w.lanes)
         summary = (f"Move the level from {old['label']} to {target['label']}?\n\n" + "\n".join(plan.notes) +
                    f"\n{after} of {before} vehicles keep their place around the junction.\n\nThe intro camera "
-                   "and the camera of the score screen move with the level. Their paths keep their shape, so at "
-                   "the new place they can pass through a building or a tree. The other tables of the event stay "
-                   "where they were (their purpose is unknown), so this is experimental: play it.")
+                   "and the camera of the score screen get new paths along the car's road: the intro flies from "
+                   "behind the car to the junction, the score camera runs along the road through it, both a few "
+                   "units over the road. The other tables of the event stay where they were (their purpose is "
+                   "unknown), so this is experimental: play it.")
         if not messagebox.askyesno("Move the whole level", summary, parent=self.page):
             return
         previous = self.grid
@@ -517,10 +520,10 @@ class StartTab:
             self.grid = previous
             return
         self.view = None
-        # Each move starts from where the last one left the level, so the cameras take them all in turn.
+        # Each move starts from where the last one left the level; the cameras follow the road of the last one.
         last = self.moved
         self.moved = LevelMove(target["label"], (*(last.movers if last else ()), plan.mover),
-                               last.waves_before if last else schedule_before)
+                               last.waves_before if last else schedule_before, plan.rail)
         self.refresh()
 
     def reset(self):
