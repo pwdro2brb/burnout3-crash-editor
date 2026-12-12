@@ -7,7 +7,7 @@ import struct
 import tempfile
 
 from editor.catalog import encode_identifier
-from resources import camera_paths as cam
+from resources import camera_paths as cam, track_transfer as tt
 from resources.crash_events import (
     CrashEvent, CRASHBREAKER_OFFSET, STAGE_KEYS, STAGE_STRIDE, THRESHOLDS_OFFSET, bgd_path, stagehed_path,
 )
@@ -31,7 +31,8 @@ def _checked_descriptor(data, start, event, values, wrecks):
 def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
                     expected_orders=None, crashbreaker_wrecks=None, waves=None, expected_waves=None,
                     model_swaps=None, model_additions=None, start_grid=None, start_grid_from=None,
-                    expected_start_grid=None, camera_moves=(), camera_rail=None, level=None, current=None):
+                    expected_start_grid=None, camera_moves=(), camera_rail=None, level=None, transfer=None,
+                    current=None):
     """Return relative path -> (source, replacement). Omitted fields retain each original value.
 
     ``waves`` is a WaveSchedule from resources.traffic_waves; ``expected_waves``
@@ -51,10 +52,26 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
     the level number 1-100) are laid along the car's road at the new place. Without it,
     ``camera_moves`` (the movers of the moves, in order) move and turn both cameras like the start.
 
+    ``transfer`` = (track, movers) moves the level to another track first (experimental,
+    resources/track_transfer.py, NOT VALIDATED): that track's file gets the level's stage, with
+    its race gates moved by ``movers``, and the slot's pair in STAGEHED.BIN and PRGDATA.BIN names
+    it; the executable gets the patched track lookup (ASSUMPTION A-0002), without which the Crash
+    menus load the track the key's characters name. Every other option then applies to the level
+    there: ``waves``, ``start_grid``, ``expected_start_grid`` and the model options in that track's
+    terms, ``expected_orders`` and the goals as on the level's own track (``expected_waves`` is
+    not checked).
+
     ``current`` chains several events into one export: a dict of relative path ->
     bytes already edited by earlier calls. This call starts from those bytes,
     stores its result there and still reports (original file, edited) pairs.
     """
+    if transfer is not None:
+        if start_grid_from is not None:
+            raise ValueError("A level moved to another track keeps its own start grid; copy it before the move.")
+        current = {} if current is None else current
+        # ASSUMPTION A-0001 (track_transfer.py): the stage the level takes there is not used offline.
+        event = tt.stage_for_export(root, event, transfer[0], transfer[1], current, waves)
+        expected_waves = None
     stage_path = stagehed_path(root)
     track_path = bgd_path(root, event.track)
     stage_rel, track_rel = (path.relative_to(root).as_posix() for path in (stage_path, track_path))
@@ -128,7 +145,7 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
             raise ValueError(f"{event.title.strip()}: {exc}") from exc
     camera_originals = {rel: (Path(root) / rel).read_bytes() for rel in cameras}
     cameras_moved = any(data != (current or {}).get(rel, camera_originals[rel]) for rel, data in cameras.items())
-    if stage == edited_stage and track == edited_track and not cameras_moved:
+    if stage == edited_stage and track == edited_track and not cameras_moved and transfer is None:
         raise ValueError("Change a model, a goal, the Crashbreaker count, a traffic wave or the start and "
                          "pickups before exporting.")
     if current is not None:
@@ -138,6 +155,10 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
                for rel, old, new in ((stage_rel, original_stage, edited_stage), (track_rel, original_track, edited_track),
                                      *((rel, camera_originals[rel], data) for rel, data in cameras.items()))
                if old != new}
+    if transfer is not None:
+        changes[tt.PRGDATA] = ((Path(root) / tt.PRGDATA).read_bytes(), current[tt.PRGDATA])
+        # ASSUMPTION A-0002 (track_transfer.py): the patched lookup makes the Crash menus load the new track.
+        changes[tt.EXECUTABLE] = ((Path(root) / tt.EXECUTABLE).read_bytes(), current[tt.EXECUTABLE])
     return changes
 
 
@@ -178,7 +199,9 @@ def export_resources(root: Path, parent: Path, event, changes) -> Path:
     allowed = {stagehed_path(root).relative_to(root).as_posix()}
     allowed |= {bgd_path(root, item.track).relative_to(root).as_posix() for item in events}
     allowed |= {cam.INTRO, cam.AFTER}   # the level's cameras, when "Move the whole level" moved them
-    if not changes or not changes.keys() <= allowed:
+    allowed |= {tt.PRGDATA, tt.EXECUTABLE}   # the slot's pair and the track lookup, when a level moved to another track
+    if not changes or not all(rel in allowed or re.fullmatch(r"TRACKS/(US|EU|AS)/[CMP][0-9]+_V[0-9]+/GAMEDATA\.BGD", rel)
+                              for rel in changes):
         raise ValueError("Unexpected files in the export.")
     for rel, (source, replacement) in changes.items():
         if not isinstance(source, bytes) or not isinstance(replacement, bytes) or len(source) != len(replacement):

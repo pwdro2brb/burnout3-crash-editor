@@ -23,7 +23,7 @@ state machine) reads them in this order:
 | 0 | 0x800 | **Start grid and preview camera.** Six transforms (the player's car starts on transform 0), four unknown 0x20-byte entries at `+0x1E0`, and the preview camera route at `+0x3E0` ([event cameras](event-cameras.md)). Relocated by `FUN_003a20e0`. | one per event |
 | 1 | 0x2800 | **The event block**: traffic waves, lane speeds and model lists ([traffic waves](traffic-waves.md)). Loaded right after resource 0 and relocated by `FUN_00269fa0`. | one per event |
 | 2 | 0x25800 | **The traffic paths.** After `FUN_00269f10` relocates it, the loader points every path descriptor (`0x52288C + i×0x4C`) at its 0x14-byte entries (count at `+8`). | **the whole track file** |
-| 3 | 0x2F800 | Further track data handed to `FUN_00271920` and to globals at `0x64D344…0x64D368` (one of them a 758-entry table of float pairs read by distance). Not decoded yet. | **the whole track file** |
+| 3 | 0x2F800 | **The corridors**: the area a car may drive in, as strips of cross sections with a kind per stretch; the game closes the stretches of kind 5 with its walls ([The game's walls](#the-games-walls)). Relocated by `FUN_00271920`; globals at `0x64D344…0x64D368`. | **the whole track file** |
 
 In all 100 events, resources 2 and 3 are the same for every event of a track file:
 the ten events of `US_C2_V1`, for example, all point at the same two. So the traffic
@@ -210,7 +210,10 @@ from any level).
   junction: about the same angle to the car's approach (within 35°) and the same side,
   so a queue waiting on the car's right still waits on its right, as far from the
   junction; entry points, release times and lane speeds come along. Vehicles that would
-  stand past the end of their new road are left out, and so are roads with no match.
+  stand past the end of their new road are left out;
+- a lane whose road has no such match is recreated on another road (see
+  [Road spots and recreated lanes](#road-spots-and-recreated-lanes)) and is left out only
+  when no road there can take it.
 
 Results on the disc: Twister (level 4) to US_C1_V1 J1 kept 28 of its 28 vehicles,
 Danger Zone (level 26) to J2 kept 44 of 44, Cross Traffic (level 2) to the top avenue
@@ -234,7 +237,116 @@ records, `+0xAC`) and resource 0's race gates at `+0x1E0`. The levels of test 4 
 with them left at the old place, so they do not stop a moved level from working; what
 they do is still open.
 
-## Tracks without Crash events
+### Road spots and recreated lanes
+
+Long roads such as highways have few junctions, so a level can also go to any spot of a
+road (`relocate.road_spot`, **Road spot** in the editor: click the road). The spot is the
+nearest point of the nearest road, and the roads passing within 15 units of it are the
+ones the car can drive in on.
+
+Every level's traffic block has a traffic source for every road of its track, but its
+lanes were made for its own junction: 943 of the 3,005 vehicles of the 100 levels (282
+lanes) are on roads more than 45 units from the level's junction, background traffic that
+does not touch the junction's roads. A move used to leave out every lane with no road
+playing its part at the new place. Now such a lane is recreated, busiest first:
+
+- a lane through the old junction goes onto a road through the new place, at any angle:
+  one no lane uses yet first, then the one where fewer of its standing vehicles would
+  fall off the road, then the one that turns least from the old road; never the car's
+  own road;
+- a lane away from the old junction goes where the level's turn and shift take it, onto
+  the nearest road there (within 30 units) that runs the same way;
+- two lanes share a road only when no wave lists both, and a lane is left out only when
+  no road can take it or when the event block has no room for it (the editor gives the
+  move the block's own check).
+
+When the block has no room, each wave first keeps its list of lane speeds: the first wave
+of every level lists a speed for every road of its track (29 to 311 entries), and a moved
+list with other roads needs new space, which 12 levels do not have. Kept in place, the list gives each road the
+speed of the road whose lane moved onto it, and the other roads keep theirs. Only then
+are recreated lanes left out, the least busy first.
+
+The game's levels never have a standing vehicle within 12 units of the car's start in a
+wave that starts with the event (none of 1,357), so a move leaves out any vehicle that
+would stand there; before, 53 of the sampled moves below put one there.
+
+`.investigations/event-places/artifacts/lane_recreation_check.py` compares this with the
+previous rule on every level (up to 8 junctions and 4 road spots of its track each) and on
+3 highway spots of each Continental Run direction for the 77 levels that can change track:
+
+| Moves | Vehicles kept before | Now | Median share kept |
+| --- | --- | --- | --- |
+| 336 to junctions | 4,621 of 10,808 (43 %) | 6,206 (57 %) | 35 % → 59 % |
+| 254 to road spots | 2,549 of 7,627 (33 %) | 4,011 (53 %) | 24 % → 53 % |
+| 186 to Continental Run spots | 1,719 of 5,384 (32 %) | 2,853 (53 %) | 27 % → 58 % |
+
+17 moves keep fewer vehicles than before, all because of the 12-unit rule. No move that
+fitted its block before is refused now, and of the 51 sampled moves of 12 levels (9, 30,
+33, 41, 43, 50, 54, 67, 73, 74, 88, 94) that the block refused before, 7 still are (levels
+9, 30 and 67). Over every junction of those 12 levels, 46 moves were refused and all of
+them fit with the original speed lists; with the room check 43 fit
+(`speeds_room_probe.py`). Standing vehicles less than 10 units apart on one road in one
+wave: 335 in the moves against 257 before, about 0.4 per move, against 71 in the 100
+original levels (0.7 per level). What the game does with a speed left on a road the level
+no longer uses is not known; none of this was played yet.
+
+### The game's walls
+
+Burnout 3 closes the roads a race or a level does not use with glowing barriers that show
+only when a car is near them (players call them invisible walls). A level moved onto such a
+road starts behind one, drives through one or faces one right after the start: the user
+found level 76 unplayable after a move along its own track, and in the emulator the car,
+driven straight, hit the barrier about 30 units after the start (0 vehicles totaled).
+
+The barriers come from resource 3, the corridor table. In every track file the u32 at
+`0x274` is its offset (all 377 stages of the 36 files point their resource 3 at it), and
+`FUN_00271920` relocates it:
+
+- a 9-word header: `+0x04` number of corridors, `+0x08` route nodes, `+0x0C` highest
+  section, `+0x14` the corridor entries, `+0x18` a distance table, `+0x1C` an index table,
+  `+0x20` the vertices (always `0xB0`: 16-byte x, y, z, 0 records);
+- 16-byte corridor entries (a, b, c, flags), whose offsets count from the entry itself:
+  n = (flags & 0xFFFF) + 1 cross sections, a closed loop when flags & 0x10000; at a, n
+  pairs of u16 vertex indices (left edge, right edge); at b, a pair of floats per section
+  (distance along, width); at c, a 10-byte record per stretch: route node, a kind word, the
+  corridors beside it (0xFF: none) and the matching section in each;
+- the low three bits of the kind word's high byte are the stretch's kind. Roads are kinds
+  0 and 1 (44,136 and 42,543 stretches), verges kind 4 (113,058), closed areas kind 5
+  (96,703: the wide bands beyond the verges, side-road mouths and the islands where a road
+  forks off).
+
+The game treats kind 5 as closed: its nearest-section search (`FUN_00148a80`) skips such
+corridors, a look-ahead (`FUN_00148c20`) stops at them, and the drivers' scan around a car
+(`FUN_0013df60`) marks kind-5 stretches beside and ahead of it as walls. All 100 original
+starts lie in stretches of kind 0, 1, 3 or 4. In the emulator the car hit the barrier where
+that open area ends: in one run on the edge between a kind-4 verge and a kind-5 band, in
+another between 29 and 37 units after the start, where the edge lies 30 units ahead along
+the car's heading. Working assumption **A-0003**: the walls stand on the edges of the area
+covered by stretches whose kind is not 5.
+
+`resources/track_walls.py` reads the table, and **Move the whole level** uses only roads
+from which:
+
+- the start and the drive, checked every 3 units with the car's width (2.5 units), stay in
+  the open area up to 20 units before the junction (the original junctions lie on the
+  edge of the open area, where the side roads close);
+- the car, driven straight from its start, has 45 units before the first wall, or the
+  whole drive when it is shorter (97 of the 100 original starts have 45; the lowest are 26,
+  37.5 and 41).
+
+Among those roads the longest is taken, as before. When none is left the move is refused
+and the note under the junction list says why. Over the 448 junction moves the editor
+allowed before (every level to every other junction of its track,
+`wall_rule_sweep.py`), 121 put the start in a closed area; now 140 moves are refused, 293
+keep their start and 15 take another road.
+
+Level 76 at the same road spot now drives in on P44 instead of P0: 5 units further from the
+barrier and turned 10° away from it, with 60 units of straight road ahead (40 before). In
+the emulator, with that start written into the game's memory, the car driven straight
+glanced off the barrier at about 59 units, reached the traffic and totaled 2 vehicles. At
+the old start the car's heading turned about 11° towards the barrier while it waited at the
+start screen; at the new one it did not turn. Why it turns is not known.
+
 
 `DATA/STAGEHED.BIN` is the game's table of every stage: 377 records for 36 track
 variants (100 Crash events with keys starting `1G`, 181 stages without a key, the rest
@@ -254,7 +366,12 @@ the Crash event.
 ### How the game finds a stage
 
 A Crash slot's progression record (`DATA/PRGDATA.BIN`) holds the pair (track, key), and
-its STAGEHED row repeats it at `+0x390`. The stage loader (`FUN_0014f050`, loader object
+its STAGEHED row repeats it at `+0x390`. The World Tour takes the pair from the progression
+record (`FUN_0030c560`), but Single Event's Crash menu (`FUN_003c9340`), the multiplayer
+Crash setup (`FUN_0030be20`) and other menus ask `FUN_003e8fc0` for the track, and that
+function makes it out of the key's own characters 7–12 (`1G0304USC1V2` → `US_C1_V2`). The
+Crash menus also sort the levels into regions by those characters, so a key cannot be
+renamed. The stage loader (`FUN_0014f050`, loader object
 at `0x6481A0`) opens the track's `Gamedata.bgd`, scans the stage keys at the start of the
 file (`+0x8`, count at `+0x260`) for the key, reads the descriptor at the matching pointer
 (`+0x198`), then reads resources 0–3 one after another. Races go another way: they ask
@@ -289,18 +406,37 @@ loads that stage (A-0001). The offline single race on an edited track still aske
   does (`relocate.py`, with the new track's roads and traffic sources), and its race gates
   and both camera paths ([intro and score](event-cameras.md#camera-paths-introkfs-and-afterkfs))
   move with it;
-- the slot's pair in `PRGDATA.BIN` and `STAGEHED.BIN` names the new track.
+- the slot's pair in `PRGDATA.BIN` and `STAGEHED.BIN` names the new track;
+- the executable (`SLUS_210.50`) gets a new `FUN_003e8fc0`, in the same 28 instructions:
+  the track of the STAGEHED row whose key is asked for (the file loaded at boot, pointer at
+  `0x51A86C`), else the original rule. In the original files every keyed row names the
+  track its key gives, so only a moved level's answer changes (A-0002). PCSX2 knows a game
+  by the XOR of its executable's 32-bit words (`BEBF8793` for this release) and finds
+  patches, cheats and savestates by it, so the patch also sets the unused word at file
+  offset `0xFC` (between the ELF program headers and the first segment) to keep that value.
 
-In an isolated PCSX2, with the test ISO `Track transfer test 1 - levels 3 and 1`,
-Trailer Trash (level 1) on US_P1_V1 and Marina Mayhem (level 3) on US_M1_V1 loaded and
-ran to an impact at the new junction with the level's traffic. Both showed the score
-camera over the wreck and reached the results ($90,250 with 12 vehicles totaled, $60,995
-with 9); the game saved and did not crash. A host stage loads up to 0x14E000 bytes, against at
-most 0xFE000 for the original Crash stages, and that did not get in the way. Not done
-yet: the editor cannot do this, the user has not played it, and each level was run once
-without steering. Trailer Trash kept 21 of its 29 vehicles, because two of its roads have
-no match at the new junction. Marina Mayhem's intro camera passes through palm leaves at
-its new place.
+Without the patch, Single Event loads the level's own track: the user's play test of
+T-boned (level 65) moved to Continental Run showed the intro camera over empty space and
+then the level at its old place. With the patch written into the game's memory in an
+isolated PCSX2, Single Event > Crash > T-boned opened `tracks/EU/P2_V1/Gamedata.bgd` and the
+level played on Continental Run. The test ISO the editor then built, with the patched
+executable on the disc, did the same: T-boned loaded Continental Run and played to the
+results (8 vehicles), and Heavy Hitter (moved within its own track) kept its track. The
+multiplayer Crash setup and the World Tour have not been run with a moved level.
+
+An earlier run, with the test ISO `Track transfer test 1 - levels 3 and 1` and no patch,
+was read as Trailer Trash on US_P1_V1 and Marina Mayhem on US_M1_V1 reaching the results.
+That run identified the tracks only by their scenery; by the code above it loaded the
+levels' own tracks, so it says nothing about the transfer.
+
+The editor offers this as an experiment: in the Start and pickups tab, **Move the whole
+level · track** lists the 15 tracks without Crash events whose online race stage
+`track_transfer.find_host` accepts (all 18 but EU_C1_V2, EU_M1_V1 and US_P2_V1), with their
+names from the executable's track table at `0x3CC560`/`0x3CC680`; a track already holding another
+edited level is not offered. After the move, the waves, models and start tabs edit the
+level in that track's stage; **Undo all** brings it back to its own track. The export
+writes the new track's `GAMEDATA.BGD`, `STAGEHED.BIN` and `PRGDATA.BIN`, and the default ISO
+name ends in "moved to another track (NOT VALIDATED)" while A-0001 is open (U-0010).
 
 ## What a new level needs
 
@@ -316,11 +452,15 @@ slot keeps its name in the menus). With what is known now:
   the track (the intro and score cameras come along), then adjust the traffic, pickups
   and start there.
 - **New level on a track without Crash events:** works in the emulator as a research
-  prototype ([above](#a-crash-level-on-a-race-only-track-research-prototype)); not in
-  the editor yet.
-- **Still unknown** (open questions in the ledger): what resource 3 holds; whether the
-  four race gates at resource 0 `+0x1E0` matter in a Crash; and how the results tally
-  camera picks its route (probably the level's path in `DATA/AFTER.KFS`).
+  prototype ([above](#a-crash-level-on-a-race-only-track-research-prototype)); the editor
+  offers it as an experiment (NOT VALIDATED: the other offline modes on such a track are
+  untested).
+- **Still unknown** (open questions in the ledger): what the rest of resource 3 holds
+  (its distance and index tables) and whether the walls are exactly the edges of the
+  corridors that are not closed (A-0003); whether the four race gates at resource 0
+  `+0x1E0` matter in a Crash (moving two of them in memory did not change the car's
+  heading); why the car's heading turns at some starts while it waits; and how the results
+  tally camera picks its route (probably the level's path in `DATA/AFTER.KFS`).
 
 ## The crash cameras
 

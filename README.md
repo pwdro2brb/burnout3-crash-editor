@@ -80,12 +80,23 @@ python -B scripts/editor/run_editor.py
    Crashbreaker count. In **Start and pickups**, move the car's start along a
    road, and place, add, remove or change the bonus pickups (boost, cash, x2, x4…) and
    the ramps; pickups shown in grey only appear in other Crash modes. **Move the whole
-   level to** puts the level (start, pickups, ramps, traffic and the intro and score
-   cameras) at another junction of the track, including junctions no level uses (the
-   intro and score cameras get new paths along the car's road there); the car always
-   drives in towards the track's higher streaming sections, through consecutive ones, as in the original
-   levels, so the game's red barrier stays behind it (the note under the list names the
-   road it takes). In the waves tab, **Duplicate**, **Copy**
+   level** puts the level (start, pickups, ramps, traffic and the intro and score
+   cameras) at another junction of the track, including junctions no level uses, or at
+   any spot of a road (**Road spot**, then click the road: highways have few junctions).
+   The intro and score cameras get new paths along the car's road there. Traffic lanes
+   whose road has no counterpart at the new place are recreated on another road there
+   instead of being left out. The car always drives in towards the track's higher
+   streaming sections, through consecutive ones, as in the original levels, so the
+   game's red barrier stays behind it, and it starts and drives inside the roads the game
+   leaves open, with room ahead before the glowing walls that close the other roads (the
+   note under the list names the road it takes, or says why no road can be used).
+   **Experimental, not validated:** the **track** list also offers the 15 tracks without
+   Crash events (most M and P tracks, and AS_C1_V2); the level then takes that track's online
+   single-race stage and leaves its own track, and the export patches the game's executable
+   so that Single Event loads the new track (PCSX2 still recognises the game, so its patches
+   and cheats apply). Only the offline single race on such a track was checked; Road Rage,
+   Burning Lap, Eliminator and the multiplayer modes there were not, and the ISO name says
+   NOT VALIDATED. In the waves tab, **Duplicate**, **Copy**
    and **Paste** copy a wave within an event or to another event of the same track.
 4. Click **Build ISO copy…**, choose the original ISO and a new file name. If you edited
    several events, one ISO can hold all of them.

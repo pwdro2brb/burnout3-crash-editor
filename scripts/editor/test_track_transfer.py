@@ -7,7 +7,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from editor.catalog import encode_identifier
+from editor.catalog import decode_identifier, encode_identifier
 from resources import junctions as jn, relocate as rl, start_grid as sg, track_transfer as tt, traffic_waves as tw
 from resources.native_traffic import read_groups
 from resources.traffic_waves import LaneSpeed, TrafficSource, TrafficWave, WaveLane, WaveSchedule
@@ -25,6 +25,93 @@ NEW_ROADS = {"paths": places.crossing(20, 5000)}   # the new track: one junction
 GATE = (10.0, 1.0, -100.0, 12.0, 0.0, 0.5, 1.0)    # point, radius, direction
 LEVEL_GRID = sg.StartGrid((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (5.0, 0.0, -176.0),
                           (sg.Pickup(5, 1, (5.0, 1.8, 60.0)),), ())
+
+
+LOOKUP_ORIGINAL = bytes(range(0x30, 0x30 + tt.TRACK_LOOKUP_SIZE))   # stands for FUN_003e8fc0's bytes
+
+
+def fake_executable(code=LOOKUP_ORIGINAL):
+    """A small ELF whose one loadable segment holds ``code`` at the track lookup's address."""
+    exe = bytearray(0x200)
+    exe[:4] = b"\x7fELF"
+    struct.pack_into("<I", exe, 0x1C, 0x34)                      # program headers
+    struct.pack_into("<H", exe, 0x2C, 1)
+    struct.pack_into("<6I", exe, 0x34, 1, 0x100, tt.TRACK_LOOKUP - 0x40, tt.TRACK_LOOKUP - 0x40, 0x100, 0x100)
+    exe[0x140:0x140 + len(code)] = code
+    return bytes(exe)
+
+
+def run_mips(code, memory, registers, hooks, base=tt.TRACK_LOOKUP, steps=100000):
+    """Run R5900 ``code`` placed at ``base`` until it returns: the few instructions the track
+    lookup uses, delay slots included. ``memory`` maps addresses to a bytearray from 0x100000;
+    ``hooks`` maps a jal target to a Python function of (memory, registers)."""
+    mask = (1 << 64) - 1
+    r = registers
+
+    def sext32(value):
+        value &= 0xFFFFFFFF
+        return (value - (1 << 32) if value & 0x80000000 else value) & mask
+
+    def at(address, size):
+        if not 0x100000 <= address <= len(memory) - size:
+            raise AssertionError(f"read or write outside the test memory: {address:#x}")
+        return address
+
+    returned = 0xFFF0
+    r[31] = returned
+    pc, pending = base, None
+    for _ in range(steps):
+        if pc == returned:
+            return r
+        if base <= pc < base + len(code):
+            word, = struct.unpack_from("<I", code, pc - base)
+        else:
+            raise AssertionError(f"jumped to {pc:#x}")
+        op, rs, rt, imm = word >> 26, (word >> 21) & 31, (word >> 16) & 31, word & 0xFFFF
+        simm = imm - 0x10000 if imm & 0x8000 else imm
+        target = None
+        if op == 0 and word & 63 == 0x08:
+            target = r[rs]
+        elif op == 0 and word & 63 == 0x02:
+            r[(word >> 11) & 31] = sext32((r[rt] & 0xFFFFFFFF) >> ((word >> 6) & 31))
+        elif op == 0x09:
+            r[rt] = sext32(r[rs] + simm)
+        elif op == 0x0F:
+            r[rt] = sext32(imm << 16)
+        elif op == 0x23:
+            r[rt] = sext32(struct.unpack_from("<I", memory, at(sext32(r[rs] + simm), 4))[0])
+        elif op == 0x25:
+            r[rt] = struct.unpack_from("<H", memory, at(sext32(r[rs] + simm), 2))[0]
+        elif op == 0x37:
+            r[rt] = struct.unpack_from("<Q", memory, at(sext32(r[rs] + simm), 8))[0]
+        elif op == 0x3F:
+            struct.pack_into("<Q", memory, at(sext32(r[rs] + simm), 8), r[rt])
+        elif op == 0x29:
+            struct.pack_into("<H", memory, at(sext32(r[rs] + simm), 2), r[rt] & 0xFFFF)
+        elif op == 0x28:
+            memory[at(sext32(r[rs] + simm), 1)] = r[rt] & 0xFF
+        elif op == 0x04:
+            target = pc + 4 + (simm << 2) if r[rs] == r[rt] else None
+        elif op == 0x07:
+            target = pc + 4 + (simm << 2) if 0 < (r[rs] if r[rs] < 1 << 63 else r[rs] - (1 << 64)) else None
+        elif op == 0x03:
+            r[31] = pc + 8
+            target = ((pc + 4) & 0xF0000000) | ((word & 0x3FFFFFF) << 2)
+        else:
+            raise AssertionError(f"instruction {word:#010x} is not in the interpreter")
+        r[0] = 0
+        if pending is not None:          # this instruction was a delay slot
+            pc, pending = pending, None
+        elif op in (0x03, 0x04, 0x07) or (op == 0 and word & 63 == 0x08):
+            pending = target if target is not None else pc + 8
+            pc += 4
+            continue
+        else:
+            pc += 4
+        if pc in hooks:
+            hooks[pc](memory, r)
+            pc = r[31]
+    raise AssertionError("the code did not return")
 
 
 def race_block(size=HOST_ROOM):
@@ -220,7 +307,7 @@ class TrackTransferTests(unittest.TestCase):
         old, new = junctions()
         grid = sg.read_grid(self.level, LEVEL)
         entries = rl.entry_roads(grid, places.ROADS, old, new, new_roads=NEW_ROADS)
-        self.assertEqual(sorted(path for path, _length, ok in entries if ok), [20, 21, 22, 23])
+        self.assertEqual(sorted(path for path, _length, ok, _clear in entries if ok), [20, 21, 22, 23])
         holder = tw.read_waves(self.staged, HOST_BLOCK)
         plan = rl.relocate(level_schedule(), grid, places.ROADS, old, new, approach=22, new_roads=NEW_ROADS,
                            new_schedule=holder)
@@ -255,14 +342,16 @@ class TrackTransferTests(unittest.TestCase):
         self.assertEqual(staged[0x1800:HOST_BLOCK], self.track[0x1800:HOST_BLOCK])
 
     def test_lanes_whose_new_road_has_no_traffic_source_are_left_out_with_a_note(self):
+        # P1's queue would go to P21, which has no traffic source here; P20 already holds P0's queue in
+        # the same wave, P22 is the car's road and no other road runs west where the queue would stand.
         old, new = junctions()
         holder = WaveSchedule((TrafficWave(0.0, (), (LaneSpeed(0, 0, 40.0),)),),
                               (TrafficSource((20,), (0,)), TrafficSource((22,), (0,))), {"COMPCAR14": 0})
         plan = rl.relocate(level_schedule(), sg.read_grid(self.level, LEVEL), places.ROADS, old, new, approach=22,
                            new_roads=NEW_ROADS, new_schedule=holder)
         self.assertEqual([plan.schedule.lane_path(lane) for lane in plan.schedule.waves[0].lanes], [20])
-        self.assertIn("Roads with no traffic source in the event block (their lanes were left out): P21.",
-                      plan.notes)
+        self.assertEqual(plan.dropped, [1])
+        self.assertIn("Roads whose lanes no road there can take (their lanes were left out): P1.", plan.notes)
         self.assertEqual([(i.source, i.slot, i.speed) for i in plan.schedule.waves[0].speeds],
                          [(0, 0, 0.0), (1, 0, 60.0)])
 
@@ -293,6 +382,222 @@ class TrackTransferTests(unittest.TestCase):
             tt.retarget_slot(bytes(len(stagehed)), prgdata, old_pair, TRACK)
         with self.assertRaisesRegex(ValueError, "not at a row's stage pair"):
             tt.retarget_slot(bytes(8) + stagehed[:-8], prgdata, old_pair, TRACK)
+
+
+
+class TrackLookupPatchTests(unittest.TestCase):
+    """The executable patch that makes the Crash menus load a moved level's track (ASSUMPTION
+    A-0002), run on run_mips with the game's identifier rules as its two calls."""
+
+    @staticmethod
+    def characters(value):
+        """FUN_0021adf0: an identifier's 12 characters (base 40, last character first)."""
+        out = []
+        for _ in range(12):
+            value, code = divmod(value, 40)
+            out.append("_" if code == 39 else " -/"[code] if code < 3 else chr(code + 45) if code < 13
+                       else chr(code + 52))
+        return "".join(reversed(out))
+
+    @staticmethod
+    def identifier(text):
+        """FUN_0021aef0: a string (up to 12 characters, padded) as an identifier."""
+        value = 0
+        for c in text.ljust(12)[:12]:
+            code = 39 if c == "_" else " -/".index(c) if c in " -/" else ord(c) - 45 if c.isdigit() else ord(c) - 52
+            value = value * 40 + code
+        return value
+
+    def lookup(self, key, rows, loaded=True):
+        memory = bytearray(0x800000)
+        table = 0x600000                         # STAGEHED.BIN as loaded
+        if loaded:
+            struct.pack_into("<I", memory, tt.STAGEHED_LOADED, table)
+        struct.pack_into("<I", memory, table + tt.STAGEHED_COUNT, len(rows))
+        for index, (track, row_key) in enumerate(rows):
+            struct.pack_into("<QQ", memory, table + tt.STAGEHED_TABLE + index * tt.STAGEHED_STRIDE + tt.STAGE_PAIR,
+                             encode_identifier(track), encode_identifier(row_key))
+        registers = [0] * 32
+        registers[4], registers[29] = encode_identifier(key), 0x700000
+
+        def decode(memory, r):
+            memory[r[5]:r[5] + 13] = self.characters(r[4]).encode("ascii") + b"\0"
+            r[2] = r[8] = r[9] = 0xDEAD          # what a call may leave in scratch registers
+
+        def encode(memory, r):
+            r[2] = self.identifier(memory[r[4]:memory.index(0, r[4])].decode("ascii"))
+
+        result = run_mips(tt.track_lookup_code(), memory, registers, {tt.DECODE_ID: decode, tt.ENCODE_ID: encode})
+        self.assertEqual(result[29], 0x700000)   # the stack is back where it was
+        return decode_identifier(result[2])
+
+    def test_the_identifier_rules_match_the_catalog(self):
+        for text in ("US_C1_V2", "1G0304USC1V2", "EU_P2_V1"):
+            self.assertEqual(self.identifier(text), encode_identifier(text))
+            self.assertEqual(self.characters(encode_identifier(text)).strip(), text)
+
+    def test_a_level_gets_the_track_of_its_stagehed_row(self):
+        rows = [("US_C1_V1", "1G0302USC1V1"), ("EU_P2_V1", "1G0304USC1V2"), ("US_C1_V2", "1G0305USC1V2")]
+        self.assertEqual(self.lookup("1G0304USC1V2", rows), "EU_P2_V1")   # the moved level
+        self.assertEqual(self.lookup("1G0305USC1V2", rows), "US_C1_V2")
+        self.assertEqual(self.lookup("1G0302USC1V1", rows), "US_C1_V1")
+
+    def test_keys_without_a_row_and_lookups_before_stagehed_loads_keep_the_original_rule(self):
+        rows = [("EU_P2_V1", "1G0304USC1V2")]
+        self.assertEqual(self.lookup("1G0000USC3V1", rows), "US_C3_V1")
+        self.assertEqual(self.lookup("1G0304USC1V2", rows, loaded=False), "US_C1_V2")   # reads no low memory
+        self.assertEqual(self.lookup("0A0305EUP2V1", []), "EU_P2_V1")
+
+    def test_the_patch_fills_the_functions_room_with_standard_instructions(self):
+        words = struct.unpack("<28I", tt.track_lookup_code())
+        self.assertEqual(len(words) * 4, tt.TRACK_LOOKUP_SIZE)
+        self.assertEqual(words[0], 0x27BDFFE0)    # addiu sp,sp,-0x20
+        self.assertEqual(words[2], 0x8C43A86C)    # lw v1,-0x5794(v0), as the game's FUN_0030ce20 reads it
+        self.assertEqual(words[12], 0x0C086B7C)   # jal 0x21adf0
+        self.assertEqual(words[26], 0x03E00008)   # jr ra
+
+    def test_the_executable_is_patched_once_and_only_the_expected_release(self):
+        import hashlib
+        exe = fake_executable()
+        sha = hashlib.sha256(LOOKUP_ORIGINAL).hexdigest()
+        patched = tt.patch_track_lookup(exe, original_sha256=sha)
+        self.assertEqual(patched[0x140:0x1B0], tt.track_lookup_code())
+        # Only the code and the CRC word change, and PCSX2's CRC (the XOR of the words) stays.
+        self.assertEqual(patched[:tt.CRC_WORD] + patched[tt.CRC_WORD + 4:0x140] + patched[0x1B0:],
+                         exe[:tt.CRC_WORD] + exe[tt.CRC_WORD + 4:0x140] + exe[0x1B0:])
+        self.assertNotEqual(patched[tt.CRC_WORD:tt.CRC_WORD + 4], bytes(4))
+        self.assertEqual(tt.elf_crc(patched), tt.elf_crc(exe))
+        self.assertEqual(tt.patch_track_lookup(patched, original_sha256=sha), patched)
+        crowded = bytearray(exe)                 # program headers that run past the CRC word: no room
+        struct.pack_into("<H", crowded, 0x2C, 7)
+        with self.assertRaisesRegex(ValueError, "unused header bytes"):
+            tt.patch_track_lookup(bytes(crowded), original_sha256=sha)
+        with self.assertRaisesRegex(ValueError, "not the USA release"):
+            tt.patch_track_lookup(exe)                         # the real game's bytes are expected
+        with self.assertRaisesRegex(ValueError, "not an ELF"):
+            tt.patch_track_lookup(b"MZ" + exe[2:], original_sha256=sha)
+
+
+class TransferExportTests(unittest.TestCase):
+    """The export of a level moved to another track (native_edit.prepare_changes with ``transfer``)
+    in a generated game folder: the level's track, a race-only track, STAGEHED.BIN and PRGDATA.BIN."""
+
+    GOALS = (280000.0, 200000.0, 60000.0)
+
+    def setUp(self):
+        import tempfile
+        from resources.crash_events import (CrashEvent, CRASHBREAKER_OFFSET, STAGE_KEYS, STAGE_STRIDE,
+                                            STAGE_TABLE, THRESHOLDS_OFFSET, bgd_path, stagehed_path)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = root = Path(tmp.name)
+        level = bytearray(level_track())
+        struct.pack_into("<3f", level, LEVEL + THRESHOLDS_OFFSET, *self.GOALS)
+        struct.pack_into("<I", level, LEVEL + CRASHBREAKER_OFFSET, 8)
+        self.level = bytes(level)
+        self.event = CrashEvent("1G0007EUC3V1", "US_C1_V1", "Example", 96, 0, STAGE_TABLE, LEVEL, levels.EVENT,
+                                self.GOALS, self.GOALS, 8, 8)
+        stage = bytearray(STAGE_TABLE + 2 * STAGE_STRIDE)
+        struct.pack_into("<QQ", stage, STAGE_TABLE + STAGE_KEYS, OLD_TRACK, KEY)
+        struct.pack_into("<3f", stage, STAGE_TABLE + THRESHOLDS_OFFSET, *self.GOALS)
+        struct.pack_into("<I", stage, STAGE_TABLE + CRASHBREAKER_OFFSET, 8)
+        progression = bytearray(0x100)
+        struct.pack_into("<QQ", progression, 0x40, OLD_TRACK, KEY)
+        self.files = {bgd_path(root, "US_C1_V1"): self.level, bgd_path(root, "US_P1_V1"): race_track(),
+                      stagehed_path(root): bytes(stage), root / tt.PRGDATA: bytes(progression),
+                      root / tt.EXECUTABLE: fake_executable()}
+        import hashlib
+        from unittest import mock
+        patcher = mock.patch.object(tt, "TRACK_LOOKUP_SHA256", hashlib.sha256(LOOKUP_ORIGINAL).hexdigest())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for path, data in self.files.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        self.names = {path: path.relative_to(root).as_posix() for path in self.files}
+        old, new = junctions()
+        staged, self.host = tt.staged_track(root, self.event, "US_P1_V1")
+        self.plan = rl.relocate(level_schedule(), sg.read_grid(self.level, LEVEL), places.ROADS, old, new,
+                                approach=22, new_roads=NEW_ROADS, new_schedule=tw.read_waves(staged, HOST_BLOCK))
+
+    def prepare(self, **options):
+        from resources.native_edit import prepare_changes
+        options = {"transfer": ("US_P1_V1", (self.plan.mover,)), "waves": self.plan.schedule,
+                   "start_grid": self.plan.grid, "expected_start_grid": sg.read_grid(self.level, LEVEL), **options}
+        return prepare_changes(self.root, self.event, read_groups(self.level, levels.EVENT), (300000, 180000, 70000),
+                               expected_orders=read_groups(self.level, levels.EVENT), **options)
+
+    def test_the_level_goes_to_the_new_track_with_its_edits(self):
+        from resources.crash_events import THRESHOLDS_OFFSET, bgd_path, load_crash_events, stagehed_path
+        changes = self.prepare()
+        track, stage, progression = (self.names[bgd_path(self.root, "US_P1_V1")], self.names[stagehed_path(self.root)],
+                                     tt.PRGDATA)
+        self.assertEqual(set(changes), {track, stage, progression, tt.EXECUTABLE})   # not the level's own track
+        self.assertEqual(changes[tt.EXECUTABLE][1][0x140:0x1B0], tt.track_lookup_code())
+        for rel, (before, after) in changes.items():
+            self.assertEqual(before, (self.root / rel).read_bytes())
+            self.assertEqual(len(before), len(after))
+        edited = changes[track][1]
+        host = self.host
+        self.assertEqual(tt.directory(edited)[0], (RACE_KEY, KEY))
+        self.assertEqual(tw.read_waves(edited, HOST_BLOCK).waves, self.plan.schedule.waves)
+        self.assertEqual(sg.read_grid(edited, host.descriptor),   # (as stored: 32-bit floats)
+                         sg.read_grid(sg.write_grid(self.level, LEVEL, self.plan.grid), LEVEL))
+        self.assertEqual(struct.unpack_from("<3f", edited, host.descriptor + THRESHOLDS_OFFSET), (300000, 180000, 70000))
+        gate = struct.unpack_from("<7f", edited, host.grid_offset + tt.GATES + 0x20)
+        self.assertAlmostEqual(gate[0], 5010.0, delta=0.01)           # the race gates moved with the level
+        for rel in (stage, progression):
+            self.assertEqual(changes[rel][1].count(struct.pack("<QQ", TRACK, KEY)), 1)
+            self.assertEqual(changes[rel][1].count(struct.pack("<QQ", OLD_TRACK, KEY)), 0)
+        self.assertEqual(struct.unpack_from("<3f", changes[stage][1], self.event.stage_offset + THRESHOLDS_OFFSET),
+                         (300000, 180000, 70000))
+
+    def test_what_a_move_to_another_track_refuses(self):
+        from resources.native_edit import prepare_many
+        lane = self.plan.schedule.waves[0].lanes[0]
+        tram = replace(lane, vehicles=(replace(lane.vehicles[0], kind=tw.TRAM_TYPE),) + lane.vehicles[1:])
+        trams = replace(self.plan.schedule, waves=(replace(self.plan.schedule.waves[0],
+                                                           lanes=(tram,) + self.plan.schedule.waves[0].lanes[1:]),)
+                        + self.plan.schedule.waves[1:])
+        with self.assertRaisesRegex(ValueError, "trams"):
+            self.prepare(waves=trams)
+        with self.assertRaisesRegex(ValueError, "keeps its own start grid"):
+            self.prepare(start_grid_from=self.event)
+        with self.assertRaisesRegex(ValueError, "already on that track"):
+            self.prepare(transfer=("US_C1_V1", ()))
+        other = replace(self.event, key="1G0008EUC3V1")
+        options = dict(transfer=("US_P1_V1", ()))
+        with self.assertRaisesRegex(ValueError, "takes only one"):
+            prepare_many(self.root, [(self.event, read_groups(self.level, levels.EVENT), None,
+                                      dict(waves=self.plan.schedule, **options)),
+                                     (other, read_groups(self.level, levels.EVENT), None, options)])
+
+    def test_the_export_folder_takes_the_new_track_and_prgdata(self):
+        import tempfile
+        from resources.native_edit import export_resources
+        changes = self.prepare()
+        with tempfile.TemporaryDirectory() as out:
+            folder = export_resources(self.root, Path(out), self.event, changes)
+            for rel, (_before, after) in changes.items():
+                self.assertEqual((folder / rel).read_bytes(), after)
+
+    def test_tracks_a_level_can_move_to_and_their_names(self):
+        self.assertEqual(tt.transfer_targets(self.root), ["US_P1_V1"])   # US_C1_V1 has a Crash event
+        self.assertEqual(tt.variant_names(self.root), {})               # an executable without the track table
+        exe = bytearray(tt.VARIANT_LABELS + 4 * tt.VARIANT_COUNT)
+        text = bytearray(0x10 + 8 + 0x40)
+        struct.pack_into("<2I", text, 8, 2, 0x10)
+        struct.pack_into("<3I", text, 0x10, 0x20, 0x20, 0x20 + 2 * len("KINGS OF THE ROAD WESTBOUND\0"))
+        text[0x20:0x20 + 56] = "KINGS OF THE ROAD WESTBOUND\0".encode("utf-16le")
+        for index in range(tt.VARIANT_COUNT):
+            struct.pack_into("<Q", exe, tt.VARIANTS + 8 * index, TRACK)
+            struct.pack_into("<I", exe, tt.VARIANT_LABELS + 4 * index, 1)
+        (self.root / tt.EXECUTABLE).write_bytes(bytes(exe))
+        (self.root / "DATA" / "GLOBALUS.BIN").write_bytes(bytes(text))
+        self.assertEqual(tt.variant_names(self.root), {"US_P1_V1": "Kings Of The Road Westbound"})
+        struct.pack_into("<I", exe, tt.VARIANT_LABELS, 9)               # a label the text table does not have
+        (self.root / tt.EXECUTABLE).write_bytes(bytes(exe))
+        self.assertEqual(tt.variant_names(self.root), {})
 
 
 if __name__ == "__main__":

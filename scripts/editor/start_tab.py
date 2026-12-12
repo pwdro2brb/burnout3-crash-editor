@@ -13,12 +13,26 @@ from editor import theme
 from resources import junctions as jn, relocate as rl
 from resources import start_grid as sg
 from resources import stream_sections as ss
+from resources import track_transfer as tt
+from resources import track_walls as tw
+from resources.crash_events import bgd_path
+from resources.traffic_waves import TRAM_TYPE, read_waves, write_waves
 
 HELP = ("Where the car starts, the bonus pickups and the ramps of this event. Select a row, click "
         "\"Place on map\" and click a road: pickups float above it, the start and ramps face along "
         "it (Flip turns them around). Pickups in grey do not appear in a normal Crash. \"Move the whole "
         "level\" takes the start, pickups, ramps, traffic and the intro and score cameras to another junction "
-        "(green rings: no level there).")
+        "(green rings: no level there) or to any spot of a road (\"Road spot\", then click the road), on this "
+        "track or, experimentally, on a track without Crash events.")
+# ASSUMPTION A-0001 (resources/track_transfer.py): the online single-race stage a moved level takes is not used
+# offline. Only the offline single race on such a track was checked, so the editor says so wherever it offers it.
+# ASSUMPTION A-0002 (resources/track_transfer.py): with the patched track lookup the Crash menus load the slot's track.
+OTHER_TRACK = ("It takes the place of that track's online single-race stage, so the track holds only this level, "
+               "and the level leaves its own track (Undo all brings it back). The export also patches the game's "
+               "executable so that Single Event loads the level's new track (its CRC stays the same, so PCSX2 "
+               "patches and cheats for the game still apply). Experimental, NOT VALIDATED: the editor assumes "
+               "offline play never loads that stage; only the offline single race on such a track was checked, so "
+               "Road Rage, Burning Lap, Eliminator and the multiplayer modes there are untested.")
 KIND_SHORT = ("B", "$", "$$", "$$$", "S", "x2", "x4", "G", "St")
 KIND_COLOURS = ("#2e86de", "#2a9d8f", "#2a9d8f", "#2a9d8f", "#5d6b7b", "#e9a03b", "#d1495b", "#8e5bd0", "#5d6b7b")
 MODE_NAMES = {1: "normal", 2: "A", 4: "B"}
@@ -30,16 +44,31 @@ def _modes_text(mask):
     return ", ".join(name for bit, name in MODE_NAMES.items() if mask & bit) or "none"
 
 
+def _fits(data, offset):
+    """Whether the traffic block at ``offset`` of ``data`` takes a schedule (relocate's ``fits``)."""
+    def check(schedule):
+        try:
+            write_waves(data, offset, schedule)
+        except ValueError:
+            return False
+        return True
+    return check
+
+
 @dataclass(frozen=True)
 class LevelMove:
-    """What "Move the whole level" did to an event: the junction it went to last, the movers of
-    every move in order, the traffic waves from before the first move (Undo all puts them back)
-    and the camera rail of the last move: the export lays the intro and score cameras along the
-    car's road there (resources/camera_paths.follow_rail)."""
+    """What "Move the whole level" did to an event: the junction or road spot it went to last
+    (``to``, its label, and ``place``, the junction dict: the level's centre now), the movers of
+    every move in order, the traffic waves from before the first move (Undo all puts them back),
+    the camera rail of the last move (the export lays the intro and score cameras along the car's
+    road there, resources/camera_paths.follow_rail) and ``track``, the track the level went to
+    when it is no longer on its own (resources/track_transfer.py)."""
     to: str
     movers: tuple
     waves_before: object
     rail: tuple = None
+    track: str = None
+    place: dict = None
 
 
 class StartTab:
@@ -60,6 +89,12 @@ class StartTab:
         self._junctions = {}
         self._junction_cache = {}
         self._section_cache = {}
+        self._wall_cache = {}
+        self._staged_cache = {}
+        self._targets = {}
+        self._spots = {}            # track -> road spots picked on its map (resources/relocate.road_spot)
+        self.target_track = None    # the track the map shows to move the level to (None: its own now)
+        self.picking_spot = False
         self.moved = None
         page =ttk.Frame(tabs, style="Card.TFrame", padding=12)
         page.columnconfigure(0, weight=1)
@@ -114,16 +149,25 @@ class StartTab:
         self.source.pack(side="left", padx=6)
         ttk.Button(copy_row, text="Copy", command=self.copy_from).pack(side="left")
         ttk.Button(copy_row, text="Undo all", command=self.reset).pack(side="left", padx=(6, 0))
+        track_row = ttk.Frame(left, style="Card.TFrame")
+        track_row.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        ttk.Label(track_row, text="Move the whole level · track", style="Card.TLabel").pack(side="left")
+        self.track_choice = ttk.Combobox(track_row, state="readonly", width=36)
+        self.track_choice.pack(side="left", padx=6)
+        self.track_choice.bind("<<ComboboxSelected>>", lambda _e: self.track_chosen())
         move_row = ttk.Frame(left, style="Card.TFrame")
-        move_row.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(8, 0))
-        ttk.Label(move_row, text="Move the whole level to", style="Card.TLabel").pack(side="left")
-        self.junction = ttk.Combobox(move_row, state="readonly", width=30)
+        move_row.grid(row=7, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        ttk.Label(move_row, text="to", style="Card.TLabel").pack(side="left")
+        self.junction = ttk.Combobox(move_row, state="readonly", width=34)
         self.junction.pack(side="left", padx=6)
         self.junction.bind("<<ComboboxSelected>>", lambda _e: self.junction_chosen())
-        ttk.Button(move_row, text="Move level", style="Accent.TButton", command=self.move_level).pack(side="left")
+        self.spot_button = ttk.Button(move_row, text="Road spot", style="Small.TButton", command=self.toggle_spot)
+        self.spot_button.pack(side="left")
+        ttk.Button(move_row, text="Move level", style="Accent.TButton", command=self.move_level).pack(side="left",
+                                                                                                   padx=(6, 0))
         self.move_note = tk.StringVar()
         ttk.Label(left, textvariable=self.move_note, style="CardMuted.TLabel", wraplength=420,
-                  justify="left").grid(row=7, column=0, columnspan=2, sticky="w", pady=(4, 0))
+                  justify="left").grid(row=8, column=0, columnspan=2, sticky="w", pady=(4, 0))
         self.summary = tk.StringVar()
         ttk.Label(left, textvariable=self.summary, style="CardMuted.TLabel", wraplength=420,
                   justify="left").grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
@@ -176,11 +220,45 @@ class StartTab:
                 options.append(label)
         self.source.configure(values=options)
         self.source.set(options[0] if options else "")
+        self.target_track = None
+        self._stop_picking()
+        self._fill_tracks()
         self._load_junctions()
         self.move_note.set(self.entry_note())
         self.refresh()
 
+    def _fill_tracks(self):
+        """The tracks "Move the whole level" offers: the one the level is on, then the tracks without
+        Crash events whose online race stage can hold it (no other edited level went there)."""
+        window, event = self.window, self.event
+        self._targets = {}
+        if event is not None:
+            own = window.events.get(event.key, event).track
+            taken = {draft[8].track for key, draft in getattr(window, "drafts", {}).items()
+                     if key != event.key and len(draft) > 8 and draft[8] is not None and draft[8].track}
+            self._targets[f"{window.track_label(event.track)} (the level is on it)"] = None
+            for track in getattr(window, "targets", ()):
+                if track not in (event.track, own) and track not in taken:
+                    self._targets[f"{window.track_label(track)} (no Crash events)"] = track
+        labels = list(self._targets)
+        self.track_choice.configure(values=labels)
+        self.track_choice.set(labels[0] if labels else "")
+
+    def track_chosen(self):
+        """Show the chosen track's junctions and roads, to move the level there."""
+        self.target_track = self._targets.get(self.track_choice.get())
+        self.view = None
+        self._stop_picking()
+        try:
+            self._load_junctions()
+        except (OSError, ValueError) as exc:
+            self.window.status.set(f"The roads of that track cannot be read: {exc}")
+        self.move_note.set(self.entry_note())
+        self.draw()
+
     def junction_chosen(self):
+        if self.target_track is not None:
+            self.view = None   # the map of another track follows the chosen place
         self.move_note.set(self.entry_note())
         self.draw()
 
@@ -190,70 +268,142 @@ class StartTab:
         roads = getattr(self.window, "roads", None)
         if self.grid is None or target is None or not roads:
             return ""
+        problem = self._transfer_problem()
+        if problem:
+            return "⚠ " + problem
         old = self._own_junction()
-        if old is None or math.dist(old["centre"], target["centre"]) < 1.0:
+        if old is None:
+            return ""
+        if self.target_track is None and math.dist(old["centre"], target["centre"]) < 1.0:
             return "The level is at this junction now."
         try:
-            entries = rl.entry_roads(self.grid, roads, old, target, self.sections())
+            entries = rl.entry_roads(self.grid, roads, old, target, self.sections(self.target_track),
+                                     new_roads=self._map_roads() if self.target_track else None,
+                                     walls=self.walls(self.target_track))
         except ValueError as exc:
             return str(exc)
         if not entries:
-            return "No road leads into this junction from far enough away for the start."
-        good = [entry for entry in entries if entry[2]]
+            return "No road leads into this place from far enough away for the start."
+        good = [entry for entry in entries if entry[2] and entry[3]]
         if not good:
-            return "⚠ " + rl.BARRIER
+            return "⚠ " + (rl.WALLS if any(entry[2] for entry in entries) else rl.BARRIER)
         road = max(good, key=lambda entry: entry[1])[0]
-        wrong = len(entries) - len(good)
+        wrong = sum(1 for entry in entries if not entry[2])
+        walled = sum(1 for entry in entries if entry[2] and not entry[3])
         return (f"The car will drive in on road P{road}." +
                 (f" {wrong} other road{'s' if wrong > 1 else ''} cannot be used: from there {rl.AGAINST}."
-                 if wrong else ""))
+                 if wrong else "") +
+                (f" {walled} other road{'s' if walled > 1 else ''} cannot be used: {rl.WALLED}." if walled else "") +
+                ("" if self.walls(self.target_track) else
+                 " ⚠ The game's walls could not be read for this track, so they were not checked.") +
+                (" ⚠ Another track: experimental, NOT VALIDATED (see Move level)." if self.target_track else ""))
 
-    def sections(self):
-        """The streaming sections of the open event's track (None when STREAMED.DAT is missing)."""
+    def sections(self, track=None):
+        """The streaming sections of ``track`` (by default the level's track; None when STREAMED.DAT is missing)."""
         event, game = self.event, getattr(self.window, "game", None)
         if event is None or game is None:
             return None
-        if event.track not in self._section_cache:
+        name = track or event.track
+        if name not in self._section_cache:
             try:
-                self._section_cache[event.track] = ss.read_sections(ss.streamed_path(game, event.track).read_bytes())
+                self._section_cache[name] = ss.read_sections(ss.streamed_path(game, name).read_bytes())
             except (OSError, ValueError, struct.error):
-                self._section_cache[event.track] = None
-        return self._section_cache[event.track]
+                self._section_cache[name] = None
+        return self._section_cache[name]
 
-    def _load_junctions(self):
-        """The junctions of the track for "Move the whole level to", free ones first."""
+    def walls(self, track=None):
+        """The game's walls on ``track`` (resources/track_walls.py; by default the level's track; None when
+        its corridor table cannot be read)."""
+        event, game = self.event, getattr(self.window, "game", None)
+        if event is None or game is None:
+            return None
+        name = track or event.track
+        if name not in self._wall_cache:
+            try:
+                self._wall_cache[name] = tw.read_walls(bgd_path(game, name).read_bytes())
+            except (OSError, ValueError, struct.error):
+                self._wall_cache[name] = None
+        return self._wall_cache[name]
+
+    def _map_roads(self):
+        """The roads of the track the map shows."""
+        if self.target_track is None:
+            return getattr(self.window, "roads", None) or {}
+        return self.window.roads_of(self.target_track)
+
+    def _places(self, track=None):
+        """(junctions, other levels' spots) of ``track`` (None: the track the level is on)."""
+        roads = (getattr(self.window, "roads", None) or {}) if track is None else self.window.roads_of(track)
+        name = self.event.track if track is None else track
+        key = (name, id(roads))
+        if key not in self._junction_cache:
+            same_track = [e for e in self.window.events.values() if e.track == name]
+            try:
+                found = jn.find_junctions(roads)
+                spots = jn.event_spots(self.track, same_track) if track is None else []
+            except (ValueError, struct.error, KeyError):
+                found, spots = [], []
+            self._junction_cache[key] = (found, spots)
+        return self._junction_cache[key]
+
+    def _load_junctions(self, select=None):
+        """The junctions of the shown track for "Move the whole level to", free ones first, after the
+        road spots picked on it (``select``: the place to choose)."""
         self._junctions = {}
         event, track = self.event, self.track
-        roads = getattr(self.window, "roads", None) or {}
+        roads = self._map_roads() if event is not None else {}
         if event is None or track is None or not roads.get("paths"):
             self.junction.configure(values=())
             self.junction.set("")
             return
-        key = (event.track, id(roads))
-        if key not in self._junction_cache:
-            same_track = [e for e in self.window.events.values() if e.track == event.track]
-            try:
-                found = jn.find_junctions(roads)
-                spots = jn.event_spots(track, same_track)
-            except (ValueError, struct.error, KeyError):
-                found, spots = [], []
-            self._junction_cache[key] = (found, spots)
-        found, spots = self._junction_cache[key]
-        junctions = jn.mark_used([dict(j) for j in found], [s for s in spots if s[0] != event.key])
+        found, spots = self._places(self.target_track)
+        others = [s for s in spots if s[0] != event.key]
+        junctions = jn.mark_used([dict(j) for j in found], others)
+        picked = jn.mark_used([dict(s) for s in self._spots.get(self.target_track or event.track, [])], others)
+
+        def state(place):
+            if place["used_by"]:
+                return "used by level " + ", ".join(str(self.window.numbers.get(k, "?")) for k in place["used_by"])
+            return "free" + (f", {place['nearest']:.0f} units from other levels" if math.isfinite(place["nearest"])
+                             else "")
+
         labels = []
+        for spot in reversed(picked):
+            label = f"{spot['label']} · road spot on P{spot['road']} · {len(spot['paths'])} roads · {state(spot)}"
+            self._junctions[label] = spot
+            labels.append(label)
         for index, junction in sorted(enumerate(junctions), key=lambda kv: (bool(kv[1]["used_by"]),
                                                                          -len(kv[1]["paths"]))):
-            if junction["used_by"]:
-                levels = ", ".join(str(self.window.numbers.get(k, "?")) for k in junction["used_by"])
-                label = f"J{index} · {len(junction['paths'])} roads · used by level {levels}"
-            else:
-                label = (f"J{index} · {len(junction['paths'])} roads · free, {junction['nearest']:.0f} units "
-                         "from other levels")
+            label = f"J{index} · {len(junction['paths'])} roads · {state(junction)}"
             junction["label"] = f"J{index}"
             self._junctions[label] = junction
             labels.append(label)
         self.junction.configure(values=labels)
-        self.junction.set(labels[0] if labels else "")
+        chosen = next((label for label, place in self._junctions.items() if place.get("label") == select), None)
+        self.junction.set(chosen or (labels[0] if labels else ""))
+
+    def _staged(self, track):
+        """``track``'s file with the level in it, as the level is on disk, and the host stage (cached)."""
+        original = self.window.events.get(self.event.key, self.event)
+        key = (original.key, track)
+        if key not in self._staged_cache:
+            self._staged_cache[key] = tt.staged_track(self.window.game, original, track)
+        return self._staged_cache[key]
+
+    def _transfer_problem(self):
+        """Why the level cannot go to the chosen other track, or None."""
+        if self.target_track is None:
+            return None
+        window = self.window
+        if window.schedule is None:
+            return window.wave_error or "This event's traffic waves cannot be edited."
+        if any(v.kind == TRAM_TYPE for wave in window.schedule.waves for lane in wave.lanes for v in lane.vehicles):
+            return "This level has trams, which moving it to another track does not carry yet."
+        try:
+            self._staged(self.target_track)
+        except (OSError, ValueError, struct.error) as exc:
+            return str(exc)
+        return None
 
     def clear(self):
         self.load(None, None, None)
@@ -309,7 +459,10 @@ class StartTab:
                                                        f"{self.window.numbers.get(self.copied_from, '?')}"
                                                        if self.copied_from else ""))
         moved = math.dist(grid.position, self.initial.position) if self.initial is not None else 0.0
-        if self.moved_to:
+        if self.moved_to and self.moved.track:
+            text = (f"⚠ The whole level was moved to {self.moved_to} on {self.window.track_label(self.moved.track)}, "
+                    f"with its traffic and its intro and score cameras. {OTHER_TRACK} Play it to check.")
+        elif self.moved_to:
             text = (f"⚠ The whole level was moved to {self.moved_to}, with its traffic and its intro and score "
                     "cameras. The event's other tables stay at its old place (their purpose is unknown), so play "
                     "it to check.")
@@ -367,6 +520,10 @@ class StartTab:
         if self.grid is None or not self.selected:
             self.window.status.set("Select the start, a pickup or a ramp first.")
             return
+        if self.target_track is not None:   # items go on the roads of the track the level is on
+            self.track_choice.set(next(iter(self._targets), ""))
+            self.track_chosen()
+        self._stop_picking()
         self.placing = not self.placing
         self.hint.set("Click a road to place the selected item (click Place on map again to cancel)"
                       if self.placing else "Wheel: zoom · drag: move · click an item to select it")
@@ -475,55 +632,101 @@ class StartTab:
                           f"({distance:.0f} units away).")
 
     def _own_junction(self):
-        """The junction the level is built around: the one nearest its pickups (or its start)."""
+        """The place the level is built around: where the last move took it, else the junction of
+        its track nearest its pickups (or its start)."""
+        if self.moved is not None and self.moved.place is not None:
+            return self.moved.place
         grid = self.grid
         points = [p.position for p in grid.in_mode(sg.NORMAL_MODE)] or [p.position for p in grid.pickups] or [
             grid.position]
         centre = tuple(sum(p[i] for p in points) / len(points) for i in range(3))
-        junctions = list(self._junctions.values())
+        if self.target_track is None:
+            junctions = list(self._junctions.values())
+        else:
+            found, spots = self._places()
+            junctions = [dict(j, label=f"J{index}") for index, j in enumerate(found)]
+        junctions = [j for j in junctions if not j.get("spot")]
         return min(junctions, key=lambda j: math.dist(j["centre"], centre)) if junctions else None
 
     def move_level(self):
-        """Move the start, pickups, ramps and traffic waves to another junction of the track."""
+        """Move the start, pickups, ramps and traffic waves to another junction or road spot, of this
+        track or of the chosen track without Crash events."""
         window = self.window
         target = self._junctions.get(self.junction.get())
         if self.grid is None or target is None:
-            self.window.status.set("Choose a junction of this track first.")
+            self.window.status.set("Choose a junction or a road spot first.")
             return
         if window.schedule is None:
             self.window.status.set(window.wave_error or "This event's traffic waves cannot be edited.")
             return
+        new_track = self.target_track
+        problem = self._transfer_problem()
+        if problem:
+            self.window.status.set(problem)
+            return
         old = self._own_junction()
-        if old is None or math.dist(old["centre"], target["centre"]) < 1.0:
+        if old is None:
+            self.window.status.set("The level's own junction was not found on its track.")
+            return
+        if new_track is None and math.dist(old["centre"], target["centre"]) < 1.0:
             self.window.status.set("The level is already at that junction.")
             return
         try:
-            plan = rl.relocate(window.schedule, self.grid, window.roads, old, target, sections=self.sections())
+            if new_track is None:
+                here = getattr(window, "track_draft", None) or window.track_bytes
+                plan = rl.relocate(window.schedule, self.grid, window.roads, old, target, sections=self.sections(),
+                                   fits=_fits(here, window.event.event_offset), walls=self.walls())
+            else:
+                staged, host = self._staged(new_track)
+                plan = rl.relocate(window.schedule, self.grid, window.roads, old, target,
+                                   sections=self.sections(new_track), new_roads=window.roads_of(new_track),
+                                   new_schedule=read_waves(staged, host.block),
+                                   fits=_fits(window.with_models(staged, host.block), host.block),
+                                   walls=self.walls(new_track))
         except ValueError as exc:
             self.window.status.set(str(exc))
             return
         before = sum(len(l.vehicles) for w in window.schedule.waves for l in w.lanes)
         after = sum(len(l.vehicles) for w in plan.schedule.waves for l in w.lanes)
-        summary = (f"Move the level from {old['label']} to {target['label']}?\n\n" + "\n".join(plan.notes) +
-                   f"\n{after} of {before} vehicles keep their place around the junction.\n\nThe intro camera "
+        where = target["label"] if new_track is None else f"{target['label']} on {window.track_label(new_track)}"
+        summary = (f"Move the level from {old['label']} to {where}?\n\n" + "\n".join(plan.notes) +
+                   f"\n{after} of {before} vehicles are kept.\n\nThe intro camera "
                    "and the camera of the score screen get new paths along the car's road: the intro flies from "
                    "behind the car to the junction, the score camera runs along the road through it, both a few "
-                   "units over the road. The other tables of the event stay where they were (their purpose is "
-                   "unknown), so this is experimental: play it.")
+                   "units over the road. " +
+                   (OTHER_TRACK + " Play it." if new_track else
+                    "The other tables of the event stay where they were (their purpose is unknown), so this is "
+                    "experimental: play it."))
         if not messagebox.askyesno("Move the whole level", summary, parent=self.page):
             return
         previous = self.grid
         schedule_before = window.schedule
+        last = self.moved
+        if new_track is not None:
+            try:
+                window.show_level_on(new_track)   # the waves are checked in the block that will hold them there
+            except (OSError, ValueError, struct.error) as exc:
+                window.show_level_on(last.track if last else None)
+                window.status.set(f"The level cannot go to {new_track}: {exc}")
+                return
+            self.event, self.track = window.event, window.track_bytes
         self.grid = plan.grid  # first, so the waves map draws the new start
-        if not window.commit_schedule(plan.schedule, "w0", f"Level moved to {target['label']}: {after} of "
+        if not window.commit_schedule(plan.schedule, "w0", f"Level moved to {where}: {after} of "
                                                            f"{before} vehicles kept. Build an ISO copy to play it."):
+            if new_track is not None:
+                window.show_level_on(last.track if last else None)
+                self.event, self.track = window.event, window.track_bytes
             self.grid = previous
             return
         self.view = None
         # Each move starts from where the last one left the level; the cameras follow the road of the last one.
-        last = self.moved
         self.moved = LevelMove(target["label"], (*(last.movers if last else ()), plan.mover),
-                               last.waves_before if last else schedule_before, plan.rail)
+                               last.waves_before if last else schedule_before, plan.rail,
+                               new_track or (last.track if last else None), target)
+        if new_track is not None:
+            self.copied_from = None   # the level keeps its own start grid there
+            self.load(self.event, self.track, self.initial, self.grid, None, self.moved)
+            return
         self.refresh()
 
     def reset(self):
@@ -531,10 +734,15 @@ class StartTab:
             return
         self.copied_from = None
         self.view = None
-        if self.moved is not None:
+        moved, self.moved = self.moved, None
+        if moved is not None:
+            if moved.track:   # back to its own track first: its waves are checked in its own block there
+                self.window.show_level_on(None)
+                self.event, self.track = self.window.event, self.window.track_bytes
             # The move also changed the waves: put them back as they were before it.
-            self.window.commit_schedule(self.moved.waves_before, "w0", "Traffic waves are back to before the move.")
-        self.moved = None
+            self.window.commit_schedule(moved.waves_before, "w0", "Traffic waves are back to before the move.")
+            if moved.track:
+                self.load(self.event, self.track, self.initial, self.initial, None, None)
         self._set(self.initial, "Start, pickups and ramps are back to the original.")
 
     # --- map --------------------------------------------------------------------
@@ -543,6 +751,13 @@ class StartTab:
         grid = self.grid
         if grid is None:
             return []
+        if self.target_track is not None:
+            # Another track: around the chosen place, else the whole track.
+            chosen = self._junctions.get(self.junction.get())
+            if chosen is not None:
+                x, y, z = chosen["centre"]
+                return [(x - 250.0, y, z - 250.0), (x + 250.0, y, z + 250.0)]
+            return [p for path in self._map_roads().get("paths", []) for p in path["center"][::8]]
         return [grid.position] + [p.position for p in grid.pickups] + [r.position for r in grid.ramps]
 
     def fit(self):
@@ -574,7 +789,7 @@ class StartTab:
         if frame is None:
             return
         project, scale = frame
-        for path in (self.window.roads or {}).get("paths", []):
+        for path in self._map_roads().get("paths", []):
             coords = [v for p in path["center"] for v in project(p)]
             if len(coords) >= 4:
                 c.create_line(*coords, fill="#c3ccd6", width=1)
@@ -584,9 +799,27 @@ class StartTab:
             x, y = project(junction["centre"])
             colour = "#c3ccd6" if junction["used_by"] else theme.PALETTE["ok"]
             width = 3 if junction is chosen else 1.5
-            c.create_oval(x - 11, y - 11, x + 11, y + 11, outline=colour, width=width, tags=("junction",))
+            if junction.get("spot"):   # a road spot: a diamond
+                c.create_polygon(x, y - 12, x + 12, y, x, y + 12, x - 12, y, outline=colour, fill="",
+                                 width=width, tags=("junction",))
+            else:
+                c.create_oval(x - 11, y - 11, x + 11, y + 11, outline=colour, width=width, tags=("junction",))
             c.create_text(x + 13, y - 11, anchor="w", text=junction["label"], fill=colour,
                           font=(theme.FAMILY, 8, "bold"), tags=("junction",))
+        legend = ("rings: junctions, diamonds: road spots (green: no level there)" + (
+            "   red arrow: start   circles: pickups (grey: not in a normal Crash)   triangles: ramps"
+            if self.target_track is None else ""))
+        c.create_text(8, 8, anchor="nw", fill=theme.PALETTE["muted"], font=(theme.FAMILY, 8), text=legend)
+        marker = min(80, c.winfo_width() / 4)
+        c.create_line(10, c.winfo_height() - 12, 10 + marker, c.winfo_height() - 12, fill=theme.PALETTE["muted"])
+        c.create_text(10, c.winfo_height() - 16, anchor="sw", fill=theme.PALETTE["muted"], font=(theme.FAMILY, 8),
+                      text=f"{marker / scale:.0f} units")
+        if self.target_track is not None:
+            # Another track: its roads and places only (the level's items are on the map of its own track).
+            c.create_text(8, 22, anchor="nw", fill=theme.PALETTE["warn"], font=(theme.FAMILY, 9, "bold"),
+                          text=f"{self.window.track_label(self.target_track)}: choose a junction or a road spot, "
+                               "then Move level")
+            return
         selected = self._iid(self.selected)
         for index, ramp in enumerate(grid.ramps):
             x, y = project(ramp.position)
@@ -625,13 +858,6 @@ class StartTab:
                          width=2 if big else 1.5, tags=("item", "start"))
         c.create_text(x0 + 10, y0 + 10, anchor="nw", text="START", fill=theme.PALETTE["danger"],
                       font=(theme.FAMILY, 9, "bold"), tags=("item", "start"))
-        c.create_text(8, 8, anchor="nw", fill=theme.PALETTE["muted"], font=(theme.FAMILY, 8),
-                      text="red arrow: start   circles: pickups (grey: not in a normal Crash)   triangles: ramps"
-                           "   rings: junctions (green: no level there)")
-        marker = min(80, c.winfo_width() / 4)
-        c.create_line(10, c.winfo_height() - 12, 10 + marker, c.winfo_height() - 12, fill=theme.PALETTE["muted"])
-        c.create_text(10, c.winfo_height() - 16, anchor="sw", fill=theme.PALETTE["muted"], font=(theme.FAMILY, 8),
-                      text=f"{marker / scale:.0f} units")
 
     def road_point(self, x, y):
         """(world point, unit road direction) of the road nearest to canvas (x, y), or None."""
@@ -640,7 +866,7 @@ class StartTab:
             return None
         project, scale = frame
         best = None
-        for path in (self.window.roads or {}).get("paths", []):
+        for path in self._map_roads().get("paths", []):
             points = path["center"]
             for a, b in zip(points, points[1:]):
                 (ax, ay), (bx, by) = project(a), project(b)
@@ -659,7 +885,49 @@ class StartTab:
             return None
         return point, direction
 
+    def toggle_spot(self):
+        """Pick a road spot on the map: the level can move to any point of a road, not only junctions."""
+        if self.event is None or self.grid is None:
+            return
+        if self.picking_spot:
+            self._stop_picking()
+            return
+        self.placing = False
+        self.picking_spot = True
+        self.hint.set("Click a road: the level can move to that spot (click Road spot again to cancel)")
+        self.canvas.configure(cursor="crosshair")
+
+    def _stop_picking(self):
+        if self.picking_spot:
+            self.picking_spot = False
+            self.hint.set("Wheel: zoom · drag: move · click an item to select it")
+            self.canvas.configure(cursor="")
+
+    def add_spot(self, point):
+        """Add the road spot nearest ``point`` to the places of the shown track and choose it."""
+        try:
+            spot = rl.road_spot(self._map_roads(), point)
+        except ValueError as exc:
+            self.window.status.set(str(exc))
+            return None
+        spots = self._spots.setdefault(self.target_track or self.event.track, [])
+        spot["label"] = f"S{len(spots) + 1}"
+        spots.append(spot)
+        self._stop_picking()
+        self._load_junctions(select=spot["label"])
+        self.move_note.set(self.entry_note())
+        self.draw()
+        self.window.status.set(f"Road spot {spot['label']} on road P{spot['road']}: Move level takes the level there.")
+        return spot
+
     def press(self, event):
+        if self.picking_spot:
+            found = self.road_point(event.x, event.y)
+            if found is None:
+                self.window.status.set("Click closer to a road.")
+                return
+            self.add_spot(found[0])
+            return
         if self.placing:
             found = self.road_point(event.x, event.y)
             if found is None:

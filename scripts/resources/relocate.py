@@ -1,11 +1,27 @@
 """Move a whole Crash level from its junction to another junction of the same track
-(or, with resources/track_transfer.py, of a track without Crash events).
+(or, with resources/track_transfer.py, of a track without Crash events), or to any
+spot of a road (road_spot), since long roads such as highways have few junctions.
 
 The level keeps its design: the car starts as far before the new junction as it
 started before the old one, the pickups and ramps keep their places around the
 junction (turned with the approach road), and every traffic lane is moved onto the
 road that takes its place at the new junction, with the same distances to the
 junction, entry points, release times and lane speeds.
+
+Lanes with no such road are recreated on another one: a lane through the old junction
+goes onto the road through the new place that turns most like it (a road no lane uses
+yet first, never the car's own road), and a lane on a road away from the junction goes
+where the level's turn and shift take it, onto a road there that runs the same way.
+Two lanes share a road only when no wave lists both. A lane is left out only when no
+road can take it, or when the event block has no room for it (the least busy go first).
+A vehicle standing within NEAR_START of the car's start in a wave that starts with the
+event is left out too: the game's own levels never put one there.
+
+The car must start and drive inside the roads the game leaves open (resources/track_walls.py):
+the game closes the roads a track does not use with glowing barriers, and a level moved onto such a
+road starts behind one or drives into one. With the track's walls, only roads from which the start
+and the drive to the junction lie in the open area, and from whose start the car has STRAIGHT_AHEAD
+units of straight road before a wall (or the whole drive), are used (ASSUMPTION A-0003).
 
 The car must also drive towards higher streaming section numbers (resources/stream_sections.py),
 as in every original event: behind the start the game puts a red barrier, so a level whose
@@ -24,6 +40,7 @@ import math
 
 from resources import start_grid as sg
 from resources import stream_sections as ss
+from resources import track_walls as tw
 from resources.native_roads import point_at_distance
 
 BARRIER = ("No road into this junction (from far enough for the start) runs the way the original levels do: "
@@ -31,6 +48,11 @@ BARRIER = ("No road into this junction (from far enough for the start) runs the 
            "would stand between the car and the junction, or the road skips streaming sections. Choose another "
            "junction.")
 AGAINST = "the drive would run against the track's streaming sections (the game's red barrier) or skip some"
+WALLS = ("Every road into this place from far enough for the start meets one of the game's walls (the glowing "
+         "barriers that close the roads the track does not use): the car would start behind one, drive through "
+         "one or face one right after the start. Choose another junction or road spot.")
+WALLED = "a wall of the game on the way or right ahead of the start"
+DRIVE_STEP = 3.0        # units between the points of the drive checked against the walls
 
 MATCH_DISTANCE = 30.0   # a lane must land within this many units of a road at the new junction
 MATCH_COS = 0.7         # and run within ~45 degrees of that road's direction
@@ -40,7 +62,9 @@ RAIL_AHEAD = 150.0      # and ends this far past the junction
 RAIL_ONWARD = 60.0      # past the junction the rail needs at least this much road (the score camera looks 40 ahead)
 CEILING = 4.0           # a road at least this far over a rail point is a bridge the cameras must pass under
 JUNCTION_REACH = 45.0   # a road takes part in a junction when it passes this close to its centre
+APPROACH_REACH = 15.0   # the car can drive in on a road that passes this close to the centre
 ROLE_ANGLE = math.radians(35)  # a lane's new road must cross at about the same angle to the approach
+NEAR_START = 12.0       # no vehicle of a wave that starts with the event stands this close to the car's start
 
 
 @dataclass
@@ -110,9 +134,24 @@ def approaches(roads, junction):
         if path["id"] not in junction["paths"]:
             continue
         hit = project(path, junction["centre"])
-        if hit and hit[1] < 15.0:
+        if hit and hit[1] < APPROACH_REACH:
             result.append((path, hit[0], hit[2]))
     return result
+
+
+def road_spot(roads, point) -> dict:
+    """A place for the level anywhere on a road, in the shape find_junctions gives junctions:
+    dict(centre, paths, crossings=0, spot=True, road). ``centre`` is the centre-line point of
+    the road nearest ``point`` (``road`` is its path id) and ``paths`` every road passing
+    within APPROACH_REACH of it (the lanes of that road, the other way's lanes, a road
+    crossing there)."""
+    hit = nearest_road(roads, point)
+    if hit is None:
+        raise ValueError("There is no road there.")
+    centre = tuple(point_at_distance(hit[0], hit[1]))
+    paths = sorted(p["id"] for p in roads["paths"]
+                   if (near := project(p, centre)) is not None and near[1] < APPROACH_REACH)
+    return {"centre": centre, "paths": paths, "crossings": 0, "spot": True, "road": hit[0]["id"]}
 
 
 def nearest_road(roads, point, direction=None, *, exclude=()):
@@ -163,12 +202,33 @@ def _reaches(sections, grid, option, lead, mover) -> bool:
                                                                                           drive)
 
 
-def entry_roads(grid, roads, old_junction, new_junction, sections=None, *, new_roads=None
-                ) -> list[tuple[int, float, bool]]:
-    """(path id, length before the junction, reaches) of each road the car can start on to drive into ``new_junction``.
+def _clear(walls, option, lead) -> tuple[bool, float]:
+    """Whether, starting on ``option``, the car starts and drives in the open area of the track
+    (``walls`` from track_walls.read_walls) up to SPOT_MARGIN before the junction and has
+    STRAIGHT_AHEAD units of straight road (or the whole drive) before a wall; and that straight run."""
+    path, cross, _ = option
+    start = cross - lead
+    distance = start
+    while True:   # the start, then every DRIVE_STEP units up to SPOT_MARGIN before the junction
+        if not walls.open_across(point_at_distance(path, distance), direction_at(path, distance)):
+            return False, 0.0
+        distance += DRIVE_STEP
+        if distance > cross - tw.SPOT_MARGIN:
+            break
+    run = walls.straight_run(point_at_distance(path, start), direction_at(path, start))
+    return run >= min(tw.STRAIGHT_AHEAD, lead - tw.SPOT_MARGIN), run
+
+
+def entry_roads(grid, roads, old_junction, new_junction, sections=None, *, new_roads=None, walls=None
+                ) -> list[tuple[int, float, bool, bool]]:
+    """(path id, length before the junction, reaches, clear) of each road the car can start on to drive into
+    ``new_junction``.
 
     ``reaches`` is False when, from that road, the junction or a pickup would lie behind the
     start's streaming section or the drive would skip sections (always True without ``sections``).
+    ``clear`` is False when, from that road, the car would start behind one of the game's walls,
+    drive through one or face one right after the start (always True without ``walls``, from
+    track_walls.read_walls of the track ``new_junction`` is on).
     ``new_roads`` are the roads of another track that ``new_junction`` and ``sections`` belong to.
     """
     lead, old_dir = _lead(roads, grid, old_junction)
@@ -177,12 +237,33 @@ def entry_roads(grid, roads, old_junction, new_junction, sections=None, *, new_r
         if option[1] - lead > 5.0:
             ok = not sections or _reaches(sections, grid, option, lead,
                                           _mover(option, old_dir, old_junction, new_junction))
-            result.append((option[0]["id"], option[1], ok))
+            clear = walls is None or _clear(walls, option, lead)[0]
+            result.append((option[0]["id"], option[1], ok, clear))
     return result
 
 
 def _length(path):
     return (path.get("control_distances") or [0.0])[-1]
+
+
+def _lanes_on(schedule, road):
+    return [lane for wave in schedule.waves for lane in wave.lanes if schedule.lane_path(lane) == road]
+
+
+def _outside(schedule, road, offset, length):
+    """How many vehicles standing on ``road``'s lanes would stand past either end of a road of
+    ``length`` once moved by ``offset``."""
+    return sum(1 for lane in _lanes_on(schedule, road) for v in lane.vehicles[:lane.initial]
+               if not 0.0 <= v.distance + offset <= length)
+
+
+def _anchor(schedule, road):
+    """Where ``road``'s lanes have their traffic: the middle distance of the vehicles standing
+    on it, or of the lane entries when every vehicle drives in later."""
+    lanes = _lanes_on(schedule, road)
+    spots = sorted(v.distance for lane in lanes for v in lane.vehicles[:lane.initial]) or sorted(
+        lane.entry for lane in lanes)
+    return spots[len(spots) // 2]
 
 
 def _clearances(roads, points, cell=20.0):
@@ -258,7 +339,7 @@ def camera_rail(roads, path, start, cross, junction, direction):
 
 
 def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, sections=None, *,
-             new_roads=None, new_schedule=None) -> Plan:
+             new_roads=None, new_schedule=None, fits=None, walls=None) -> Plan:
     """Plan of the level moved from ``old_junction`` to ``new_junction`` (junctions from find_junctions).
 
     ``approach`` is the path id the car drives along into the new junction; by default
@@ -266,13 +347,18 @@ def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, s
     track's streaming sections) give the start its new section, without which the game
     loads the old area and the car falls through an empty map; with them only roads from
     which the junction lies ahead in section order, through consecutive sections, are used
-    (see the module notes).
+    (see the module notes). ``walls`` (track_walls.read_walls of the track the new junction is
+    on) leave out roads from which the car would start behind one of the game's walls, drive
+    through one or face one right after the start; without them the walls are not checked.
 
     To move the level to another track, give that track's ``new_roads`` (``new_junction``
     and ``sections`` belong to it) and ``new_schedule``, the traffic block that will hold
     the level there (resources/track_transfer.py): the lanes go to its traffic sources,
     its first wave keeps the speeds of every lane it lists, and the level's own speeds
     are set on the roads its lanes moved to.
+
+    ``fits`` (a schedule -> bool) says whether the block that will hold the level takes the
+    waves; when it does not, recreated lanes are left out, the least busy first, until it does.
     """
     paths = {p["id"]: p for p in roads["paths"]}
     target_roads = new_roads or roads
@@ -293,11 +379,28 @@ def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, s
         longest = max(r[1] for r in reaching)
         against = [o for o in options if all(o is not r for r in reaching) and o[1] > longest]
         options = reaching
-    path, cross, new_dir = max(options, key=lambda o: o[1])
+    walled, runs = [], {}
+    if walls is not None:   # ASSUMPTION A-0003: the walls stand on the edges of the open area
+        checked = [(o, _clear(walls, o, lead)) for o in options]
+        clear = [o for o, (ok, _run) in checked if ok]
+        if not clear:
+            raise ValueError(WALLS)
+        walled = [o for o, (ok, _run) in checked if not ok]
+        runs = {id(o): run for o, (_ok, run) in checked}
+        options = clear
+    chosen = max(options, key=lambda o: o[1])
+    path, cross, new_dir = chosen
     mover = _mover((path, cross, new_dir), old_dir, old_junction, new_junction)
     notes = [f"The car starts {lead:.0f} units before the new junction on road P{path['id']}."]
     if against:
         notes.append("Not used: " + ", ".join(f"P{o[0]['id']}" for o in against) + f" (from there {AGAINST}).")
+    if walled:
+        notes.append("Not used: " + ", ".join(f"P{o[0]['id']}" for o in walled) + f" ({WALLED}).")
+    if walls is not None:
+        notes.append(f"The drive stays inside the roads the game leaves open; the car has {runs[id(chosen)]:.0f} "
+                     "units of straight road ahead of its start before the first of the game's walls.")
+    else:
+        notes.append("Warning: the game's walls (the glowing barriers that close roads) were not checked.")
     start_point = point_at_distance(path, cross - lead)
     heading = direction_at(path, cross - lead)
     new_grid = sg.place_start(grid, start_point, (heading[0], 0.0, heading[1]), sections)
@@ -335,8 +438,18 @@ def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, s
 
     # Every road the waves use gets the road playing the same part at the new junction: the
     # same angle to the car's approach and the same side, so a queue waiting on the right of
-    # the old junction waits on the right of the new one, as far from it as before.
-    lane_roads = {schedule.lane_path(lane) for wave in schedule.waves for lane in wave.lanes}
+    # the old junction waits on the right of the new one, as far from it as before. Only roads
+    # with a traffic source in the block that will hold the level can take lanes and speeds.
+    holder = new_schedule or schedule
+    by_path = {}
+    for source_index, source in enumerate(holder.sources):
+        for slot, path_id in enumerate(source.paths):
+            by_path.setdefault(path_id, (source_index, slot))
+    lane_waves = collections.defaultdict(set)   # road -> the waves with a lane on it
+    for number, wave in enumerate(schedule.waves):
+        for lane in wave.lanes:
+            lane_waves[schedule.lane_path(lane)].add(number)
+    lane_roads = set(lane_waves)
     speed_roads = {schedule.sources[item.source].paths[item.slot] for wave in schedule.waves for item in wave.speeds}
     used_roads = sorted(lane_roads | speed_roads)
     old_dir_angle = math.atan2(old_dir[1], old_dir[0])
@@ -354,18 +467,16 @@ def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, s
 
     new_roles = {}
     for candidate in target_roads["paths"]:
-        found = role(candidate, new_junction["centre"], new_dir_angle)
+        found = role(candidate, new_junction["centre"], new_dir_angle) if candidate["id"] in by_path else None
         if found is not None:
             new_roles[candidate["id"]] = found
-    lane_map, dropped, taken = {}, [], set()
+    lane_map, taken = {}, set()
     old_roles = {}
     for old_id in used_roads:
         if old_id in paths:
             found = role(paths[old_id], old_junction["centre"], old_dir_angle)
             if found is not None:
-                old_roles[old_id] = found
-            elif old_id in lane_roads:
-                dropped.append(old_id)  # a speed alone on a far road simply stays as it is
+                old_roles[old_id] = found   # (a speed alone on a road away from the junction stays as it is)
     for old_id, (old_cross_at, angle, side) in sorted(old_roles.items(),
                                                        key=lambda kv: (kv[0] not in lane_roads, abs(kv[1][2]))):
         best = None
@@ -378,66 +489,143 @@ def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, s
             score = turn * 20.0 + abs(new_side - side)
             if best is None or score < best[0]:
                 best = (score, new_id, new_cross_at - old_cross_at)
-        if best is None:
-            if old_id in lane_roads:
-                dropped.append(old_id)
-        else:
+        if best is not None:
             lane_map[old_id] = (best[1], best[2])
             taken.add(best[1])
-    if dropped:
-        notes.append(f"Roads with no match at the new junction (their lanes were left out): "
-                     f"{', '.join('P%d' % p for p in dropped)}.")
 
-    holder = new_schedule or schedule
-    by_path = {}
-    for source_index, source in enumerate(holder.sources):
-        for slot, path_id in enumerate(source.paths):
-            by_path.setdefault(path_id, (source_index, slot))
-    waves, lost_vehicles, sourceless = [], 0, set()
-    for number, wave in enumerate(schedule.waves):
-        lanes, used = [], set()
-        for lane in wave.lanes:
-            mapped = lane_map.get(schedule.lane_path(lane))
-            if mapped is not None and mapped[0] not in by_path:
-                sourceless.add(mapped[0])
-            if mapped is None or mapped[0] not in by_path or by_path[mapped[0]] in used:
-                continue
-            new_id, offset = mapped
-            length = (new_paths[new_id].get("control_distances") or [0.0])[-1]
-            source, slot = by_path[new_id]
-            used.add((source, slot))
-            # Vehicles standing on the road keep their distance to the junction; one that would stand
-            # past either end of the new road is left out (stacking them would make them collide).
-            placed = [replace(v, distance=v.distance + offset) for v in lane.vehicles[:lane.initial]]
-            kept = [v for v in placed if 0.0 <= v.distance <= length]
-            lost_vehicles += len(placed) - len(kept)
-            timed = list(lane.vehicles[lane.initial:])
-            if not kept and not timed:
-                continue
-            lanes.append(replace(lane, source=source, slot=slot, initial=len(kept), vehicles=tuple(kept + timed),
-                                 entry=min(max(lane.entry + offset, 0.0), length)))
-        # Speeds of moved roads first (they win), then the speeds of every other road as they were.
-        # On another track the other roads are that track's own: the first wave keeps the speeds
-        # its traffic block lists, later waves change only the roads the level's lanes moved to.
-        moved, kept = [], []
-        for item in wave.speeds:
-            mapped = lane_map.get(schedule.sources[item.source].paths[item.slot])
-            if mapped and mapped[0] in by_path:
-                moved.append(replace(item, source=by_path[mapped[0]][0], slot=by_path[mapped[0]][1]))
-            elif new_schedule is None:
-                kept.append(item)
-        if new_schedule is not None and number == 0:
-            kept = list(new_schedule.waves[0].speeds)
-        speeds, seen = [], set()
-        for item in moved + kept:
-            if (item.source, item.slot) not in seen:
-                seen.add((item.source, item.slot))
-                speeds.append(item)
-        waves.append(replace(wave, lanes=tuple(lanes), speeds=tuple(speeds)))
-    if sourceless:
-        notes.append(f"Roads with no traffic source in the event block (their lanes were left out): "
-                     f"{', '.join('P%d' % p for p in sorted(sourceless))}.")
+    # The lanes left are recreated on other roads (see the module notes); a wave never gets two
+    # lanes on one road, and the car's own road gets no lane it did not have.
+    car_road, recreated, dropped = path["id"], [], []
+
+    def shares(new_id, old_id):
+        return any(lane_waves[old_id] & lane_waves[other] for other, (to, _) in lane_map.items()
+                   if to == new_id and other in lane_roads)
+
+    def along_the_way(old_id):
+        """The road the level's turn and shift take the lane's traffic to, running the same way."""
+        anchor = _anchor(schedule, old_id)
+        point = mover.point(point_at_distance(paths[old_id], anchor))
+        heading = mover.direction(direction_at(paths[old_id], anchor))
+        hit = nearest_road(target_roads, point, heading, exclude={car_road} | (new_paths.keys() - by_path.keys()))
+        if hit is None or hit[2] > MATCH_DISTANCE or shares(hit[0]["id"], old_id):
+            return None
+        return hit[0]["id"], hit[1] - anchor
+
+    busiest_first = lambda road: (-sum(len(lane.vehicles) for lane in _lanes_on(schedule, road)), road)  # noqa: E731
+    for old_id in sorted(lane_roads - lane_map.keys(), key=busiest_first):
+        choice = None
+        if old_id in old_roles:
+            old_cross_at, angle, side = old_roles[old_id]
+            best = None
+            for new_id, (new_cross_at, new_angle, new_side) in new_roles.items():
+                if new_id == car_road or shares(new_id, old_id):
+                    continue
+                offset = new_cross_at - old_cross_at
+                turn = abs((new_angle - angle + math.pi) % (2 * math.pi) - math.pi)
+                score = (new_id in taken, _outside(schedule, old_id, offset, _length(new_paths[new_id])),
+                         turn * 20.0 + abs(new_side - side))
+                if best is None or score < best[0]:
+                    best = (score, new_id, offset)
+            choice = best[1:] if best is not None else None
+        if choice is None and old_id in paths:
+            choice = along_the_way(old_id)
+        if choice is None:
+            dropped.append(old_id)
+        else:
+            lane_map[old_id] = choice
+            taken.add(choice[0])
+            recreated.append((old_id, choice[0]))
+    def build(in_place=False):
+        """The waves with every lane on its new road, how many standing vehicles had no room and how
+        many would stand on the car's start (the game's own levels never put one within NEAR_START of
+        it in a wave that starts with the event: the car would start inside or against it).
+
+        ``in_place``: on the same track, each wave keeps its list of roads with speeds, so the
+        block's writer keeps the list where it is instead of needing room for a new one: a listed
+        road gets the speed of the road moved onto it, the others keep theirs."""
+        waves, lost, blocking = [], 0, 0
+        for number, wave in enumerate(schedule.waves):
+            lanes, used = [], set()
+            for lane in wave.lanes:
+                mapped = lane_map.get(schedule.lane_path(lane))
+                if mapped is None or mapped[0] not in by_path or by_path[mapped[0]] in used:
+                    continue
+                new_id, offset = mapped
+                length = (new_paths[new_id].get("control_distances") or [0.0])[-1]
+                source, slot = by_path[new_id]
+                used.add((source, slot))
+                # Vehicles standing on the road keep their distance to the junction; one that would stand
+                # past either end of the new road is left out (stacking them would make them collide).
+                placed = [replace(v, distance=v.distance + offset) for v in lane.vehicles[:lane.initial]]
+                kept = [v for v in placed if 0.0 <= v.distance <= length]
+                lost += len(placed) - len(kept)
+                if wave.start <= 0.0:
+                    clear = [v for v in kept if math.dist(point_at_distance(new_paths[new_id], v.distance),
+                                                          start_point) >= NEAR_START]
+                    blocking += len(kept) - len(clear)
+                    kept = clear
+                timed = list(lane.vehicles[lane.initial:])
+                if not kept and not timed:
+                    continue
+                lanes.append(replace(lane, source=source, slot=slot, initial=len(kept), vehicles=tuple(kept + timed),
+                                     entry=min(max(lane.entry + offset, 0.0), length)))
+            # Speeds of moved roads first (they win), then the speeds of every other road as they were.
+            # On another track the other roads are that track's own: the first wave keeps the speeds
+            # its traffic block lists, later waves change only the roads the level's lanes moved to.
+            moved, kept = [], []
+            for item in wave.speeds:
+                mapped = lane_map.get(schedule.sources[item.source].paths[item.slot])
+                if mapped and mapped[0] in by_path:
+                    moved.append(replace(item, source=by_path[mapped[0]][0], slot=by_path[mapped[0]][1]))
+                elif new_schedule is None:
+                    kept.append(item)
+            if new_schedule is not None and number == 0:
+                kept = list(new_schedule.waves[0].speeds)
+            speeds, seen = [], set()
+            if in_place and new_schedule is None:
+                carried = {}
+                for item in moved:
+                    carried.setdefault((item.source, item.slot), item)
+                for item in wave.speeds:
+                    moved_here = carried.pop((item.source, item.slot), None)
+                    speeds.append(item if moved_here is None else replace(item, speed=moved_here.speed))
+                moved = list(carried.values())   # roads the list does not have yet
+                seen = {(item.source, item.slot) for item in speeds}
+            for item in moved + ([] if in_place and new_schedule is None else kept):
+                if (item.source, item.slot) not in seen:
+                    seen.add((item.source, item.slot))
+                    speeds.append(item)
+            waves.append(replace(wave, lanes=tuple(lanes), speeds=tuple(speeds)))
+        return replace(holder, waves=tuple(waves)), lost, blocking
+
+    new_schedule_out, lost_vehicles, blocking = build()
+    # With no room in the block, each wave first keeps its list of lane speeds where it is; then
+    # recreated lanes, which need room too, are left out, the least busy first.
+    in_place = fits is not None and new_schedule is None and not fits(new_schedule_out)
+    if in_place:
+        new_schedule_out, lost_vehicles, blocking = build(in_place)
+        notes.append("The event block has no room for new lists of lane speeds, so each wave keeps its "
+                     "list: the roads the lanes moved to take their speeds, the other roads keep theirs.")
+    no_room = []
+    while fits is not None and recreated and not fits(new_schedule_out):
+        old_id, new_id = recreated.pop()
+        del lane_map[old_id]
+        no_room.append((old_id, new_id))
+        new_schedule_out, lost_vehicles, blocking = build(in_place)
+    if recreated:
+        notes.append("Lanes recreated on another road, since no road there plays their part: "
+                     + ", ".join(f"P{old} -> P{new}" for old, new in recreated) + ".")
+    if dropped:
+        notes.append(f"Roads whose lanes no road there can take (their lanes were left out): "
+                     f"{', '.join('P%d' % p for p in sorted(dropped))}.")
+    if no_room:
+        notes.append("The event block has no room for these recreated lanes, so they were left out: "
+                     + ", ".join(f"P{old} -> P{new}" for old, new in reversed(no_room)) + ".")
+        dropped = dropped + [old for old, _new in no_room]
     if lost_vehicles:
         notes.append(f"{lost_vehicles} vehicles would stand past the end of their new road and were left out.")
+    if blocking:
+        notes.append(f"{blocking} vehicle{'s' if blocking > 1 else ''} would stand within {NEAR_START:.0f} units of "
+                     "the car's start and " + ("were" if blocking > 1 else "was") + " left out.")
     rail = camera_rail(target_roads, path, cross - lead, cross, new_junction, new_dir)
-    return Plan(replace(holder, waves=tuple(waves)), new_grid, lane_map, dropped, notes, mover, rail)
+    return Plan(new_schedule_out, new_grid, lane_map, dropped, notes, mover, rail)

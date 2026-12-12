@@ -371,7 +371,7 @@ class StartTabTests(NativeEventGuiTests):
             self.assertIn("camera of the score screen get new paths along the car's road", ask.call_args.args[1])
             self.assertIs(commit.call_args.args[0], new_schedule)
             self.assertEqual(tab.grid, moved_grid)
-            self.assertEqual(tab.moved, start_tab.LevelMove("J1", (mover,), old_schedule, rail))
+            self.assertEqual(tab.moved, start_tab.LevelMove("J1", (mover,), old_schedule, rail, place=there))
             self.assertIn("whole level was moved to J1, with its traffic and its intro and score cameras",
                           tab.warning.cget("text"))
             tab.reset()
@@ -412,8 +412,9 @@ class StartTabTests(NativeEventGuiTests):
                 tab.junction.set("J2")
                 tab.move_level()
         # The waves from before the first move; the cameras follow the road of the last one.
-        moved = start_tab.LevelMove("J2", (first, second), before, rails[1])
+        moved = start_tab.LevelMove("J2", (first, second), before, rails[1], place=far)
         self.assertEqual(tab.moved, moved)
+        self.assertIs(tab._own_junction(), far)    # the next move starts from where this one left the level
         key = window.event.key
         options = window._export_plan(window.event, window.get_draft(), window.initial)[2]
         self.assertEqual(options["camera_rail"], rails[1])
@@ -437,6 +438,135 @@ class StartTabTests(NativeEventGuiTests):
         self.assertIsNone(tab.moved)
         self.assertEqual(tab.grid, self.grid)
 
+    def test_a_road_spot_is_picked_on_the_map_and_the_level_moves_there(self):
+        from editor import start_tab
+        from resources import relocate
+        tab, window = self.tab, self.window
+        roads = {"path_count": 1, "paths": [{"id": 0, "center": [[0.0, 0.0, 0.0], [20.0, 0.0, 12.0]],
+                                             "control_centers": [[0.0, 0.0, 0.0], [20.0, 0.0, 12.0]],
+                                             "control_distances": [0.0, math.hypot(20.0, 12.0)]}]}
+        here = {"centre": (110.0, 3.8, 30.0), "paths": [0, 1], "used_by": ["x"], "nearest": 0.0, "label": "J0"}
+        window.roads = roads
+        tab._junctions = {"J0 · 2 roads · used": here}
+        tab.toggle_spot()
+        self.assertTrue(tab.picking_spot)
+        project, _ = tab._frame()
+        with patch.object(tab, "_places", return_value=([here], [])):
+            x, y = project((10.0, 0.0, 6.0))   # the middle of the only road
+            tab.press(Mock(x=x, y=y))
+        self.assertFalse(tab.picking_spot)
+        spot = tab._junctions[tab.junction.get()]
+        self.assertTrue(tab.junction.get().startswith("S1 · road spot on P0 · 1 roads · free"))
+        self.assertEqual([round(v, 3) for v in spot["centre"]], [10.0, 0.0, 6.0])
+        window.schedule = Mock(name="old waves", waves=())
+        plan = relocate.Plan(Mock(name="new waves", waves=()), self.grid, {}, [], [], relocate.Mover(
+            here["centre"], spot["centre"], 0.0), ((), 0.0, 0.0))
+        with patch.object(window, "commit_schedule", return_value=True), \
+                patch.object(tab, "_own_junction", return_value=here), \
+                patch.object(start_tab.rl, "relocate", return_value=plan) as moved, \
+                patch.object(start_tab.messagebox, "askyesno", return_value=True) as ask:
+            tab.move_level()
+        self.assertIs(moved.call_args.args[4], spot)
+        self.assertIn("from J0 to S1?", ask.call_args.args[1])
+        self.assertEqual((tab.moved.to, tab.moved.place, tab.moved.track), ("S1", spot, None))
+
+    def test_moving_the_level_to_another_track_and_back(self):
+        from editor import start_tab
+        from resources import relocate, track_transfer as tt
+        from resources.traffic_waves import WaveSchedule
+        tab, window = self.tab, self.window
+        window.targets, window.track_names = ["US_P1_V1", "EU_P2_V1"], {"US_P1_V1": "Kings Of The Road Westbound"}
+        before, holder, after = (WaveSchedule((), (), {name: 0}) for name in ("BEFORE", "HOLDER", "AFTER"))
+        window.schedule = before
+        original = window.event
+        tab._fill_tracks()
+        labels = list(tab._targets)
+        self.assertEqual(labels[1:], ["US_P1_V1 · Kings Of The Road Westbound (no Crash events)",
+                                      "EU_P2_V1 (no Crash events)"])
+        host = tt.Host(1, 0x1000, 0x4800, 0x1800)
+        here = {"centre": (110.0, 3.8, 30.0), "paths": [0, 1], "used_by": ["x"], "nearest": 0.0, "label": "J0"}
+        there = {"centre": (5000.0, 0.0, 0.0), "paths": [20, 21], "used_by": [], "nearest": math.inf, "label": "J0"}
+        mover = relocate.Mover(here["centre"], there["centre"], 0.0)
+        rail = (((4800.0, 0.0, 0.0), (5000.0, 0.0, 0.0)), 0.0, 200.0)
+        moved_grid = self.sg.place_start(self.grid, (4824.0, 0.0, 0.0), (1.0, 0.0, 0.0))
+        plan = relocate.Plan(after, moved_grid, {}, [], ["The car starts 176 units before the new junction."],
+                             mover, rail)
+
+        def commit(schedule, *_args):
+            window.schedule = schedule
+            return True
+
+        with patch.object(tt, "staged_track", return_value=(b"staged track", host)) as staged, \
+                patch.object(start_tab, "read_waves", return_value=holder), \
+                patch.object(tab, "_own_junction", return_value=here), \
+                patch.object(window, "commit_schedule", side_effect=commit), \
+                patch.object(start_tab.rl, "relocate", return_value=plan) as moved, \
+                patch.object(start_tab.messagebox, "askyesno", return_value=True) as ask:
+            tab.track_choice.set(labels[1])
+            tab.track_chosen()
+            self.assertEqual(tab.target_track, "US_P1_V1")
+            tab._junctions = {"J0 · 2 roads · free": there}
+            tab.junction.set("J0 · 2 roads · free")
+            tab.move_level()
+            self.assertEqual(moved.call_args.kwargs["new_schedule"], holder)
+            self.assertEqual(staged.call_args.args[1:], (original, "US_P1_V1"))
+            self.assertIn("NOT VALIDATED", ask.call_args.args[1])
+            self.assertIn("Road Rage, Burning Lap, Eliminator", ask.call_args.args[1])
+        # The level is edited where it went: the host stage of the new track, with that track's roads.
+        self.assertEqual((window.event.track, window.event.event_offset, window.event.bgd_stage_offset),
+                         ("US_P1_V1", 0x4800, 0x1000))
+        self.assertEqual(window.track_bytes, b"staged track")
+        self.assertIs(window.schedule, after)
+        self.assertEqual(tab.moved, start_tab.LevelMove("J0", (mover,), before, rail, "US_P1_V1", there))
+        self.assertIsNone(tab.target_track)
+        self.assertIn("NOT VALIDATED", tab.warning.cget("text"))
+        self.assertIn("moved to US_P1_V1 · Kings Of The Road Westbound", window.heading.get())
+        options = window._export_plan(original, window.get_draft(), window.initial)[2]
+        self.assertEqual(options["transfer"], ("US_P1_V1", (mover,)))
+        self.assertIs(options["waves"], after)
+        self.assertEqual((options["start_grid"], options["expected_start_grid"]), (moved_grid, self.grid))
+        self.assertEqual(options["camera_rail"], rail)
+        self.assertNotIn("expected_waves", options)
+        # Another event and back: still on the new track; another level cannot go to that track.
+        key = window.event.key
+        other = (self.a.key, self.b.key)[key == self.a.key]
+        with patch.object(tt, "staged_track", return_value=(b"staged track", host)):
+            for chosen in (other, key):
+                window.event_list.selection_set(chosen)
+                self.root.update()
+                window.select()
+                if chosen == other:
+                    self.assertNotIn("US_P1_V1", tab._targets.values())
+        self.assertEqual((window.event.track, tab.moved.track), ("US_P1_V1", "US_P1_V1"))
+        self.assertIs(window.schedule, after)
+        # Undo all brings the level back to its own track and its own waves.
+        with patch.object(window, "commit_schedule", side_effect=commit):
+            tab.reset()
+        self.assertEqual(window.event, original)
+        self.assertIs(window.schedule, before)
+        self.assertIsNone(tab.moved)
+        self.assertEqual(tab.grid, self.grid)
+
+    def test_a_level_with_trams_does_not_go_to_another_track(self):
+        from editor import start_tab
+        from resources.traffic_waves import TRAM_TYPE, TrafficWave, WaveLane, WaveSchedule, WaveVehicle
+        tab, window = self.tab, self.window
+        tram = WaveVehicle("TRAM", kind=TRAM_TYPE)
+        window.schedule = WaveSchedule((TrafficWave(0.0, (WaveLane(0, 0, 0.0, 1, (tram,)),)),), (), {"TRAM": 0})
+        window.targets = ["US_P1_V1"]
+        tab._fill_tracks()
+        tab.track_choice.set(list(tab._targets)[1])
+        tab.track_chosen()
+        there = {"centre": (5000.0, 0.0, 0.0), "paths": [20, 21], "used_by": [], "nearest": math.inf, "label": "J0"}
+        tab._junctions = {"J0": there}
+        tab.junction.set("J0")
+        with patch.object(start_tab.rl, "relocate") as moved:
+            self.assertTrue(tab.entry_note().startswith("⚠ This level has trams"))
+            tab.move_level()
+        moved.assert_not_called()
+        self.assertIn("trams", window.status.get())
+        self.assertIsNone(tab.moved)
+
     def test_the_junction_note_names_the_road_in_or_warns_about_the_barrier(self):
         from editor import start_tab
         tab = self.tab
@@ -444,15 +574,25 @@ class StartTabTests(NativeEventGuiTests):
         there = {"centre": (900.0, 0.0, 30.0), "paths": [2, 3], "used_by": [], "nearest": 790.0, "label": "J1"}
         tab._junctions = {"J0 · 2 roads · used": here, "J1 · 2 roads · free": there}
         tab.junction.set("J1 · 2 roads · free")
+        walls = object()
         with patch.object(self.window, "roads", {"paths": [{"id": 0, "center": [(0.0, 0.0, 0.0), (9.0, 0.0, 0.0)]}]},
-                          create=True), \
-                patch.object(start_tab.rl, "entry_roads", return_value=[(16, 600.0, False), (49, 400.0, True)]) as entries:
+                          create=True), patch.object(tab, "walls", return_value=walls), \
+                patch.object(start_tab.rl, "entry_roads",
+                             return_value=[(16, 600.0, False, True), (49, 400.0, True, True)]) as entries:
             tab.junction_chosen()
             self.assertIs(entries.call_args.args[3], there)
+            self.assertIs(entries.call_args.kwargs["walls"], walls)
             self.assertEqual(tab.move_note.get(), "The car will drive in on road P49. 1 other road cannot be used: "
                                                   "from there the drive would run against the track's streaming "
                                                   "sections (the game's red barrier) or skip some.")
-            entries.return_value = [(16, 600.0, False)]
+            entries.return_value = [(16, 600.0, False, True), (49, 400.0, True, True), (50, 500.0, True, False)]
+            tab.junction_chosen()
+            self.assertTrue(tab.move_note.get().endswith(" 1 other road cannot be used: a wall of the game on the "
+                                                         "way or right ahead of the start."))
+            entries.return_value = [(16, 600.0, False, True), (50, 500.0, True, False)]
+            tab.junction_chosen()
+            self.assertTrue(tab.move_note.get().startswith("⚠ Every road into this place"))
+            entries.return_value = [(16, 600.0, False, True)]
             tab.junction_chosen()
             self.assertTrue(tab.move_note.get().startswith("⚠ No road into this junction"))
             tab.junction.set("J0 · 2 roads · used")
