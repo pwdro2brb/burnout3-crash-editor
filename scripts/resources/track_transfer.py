@@ -1,17 +1,22 @@
-"""Put a Crash level on a track that has no Crash events (research prototype: NOT VALIDATED).
+"""Put a Crash level on a track that has no Crash events (experimental: NOT VALIDATED).
 
-Status: in PCSX2, Trailer Trash on US_P1_V1 and Marina Mayhem on US_M1_V1, built with these
-functions, loaded and played to the results, and an offline single race on the edited track
-still ran. ASSUMPTION A-0001 below is still open for the other offline modes and the user has
-not played it, so the editor does not offer it yet.
+Status: in PCSX2, Single Event > Crash loaded level 65 (T-boned) moved to Continental Run
+(EU_P2_V1) on that track and it played, first with the executable patch below written into
+memory and then from a test ISO built by the editor with the patched executable. The
+multiplayer Crash setup and the World Tour were not run with a moved level, and ASSUMPTION
+A-0001 below is still open for the other offline modes, so the editor offers it ("Move the
+whole level", another track) as an experimental move with those warnings. (An earlier run, Trailer Trash and Marina
+Mayhem without the patch, was misread as loading the new tracks: without it Single Event loads
+the level's own track, as a play test of level 65 showed.)
 
-How the game finds a Crash event (USA executable): the progression record of a slot
-(PRGDATA.BIN) holds the pair (track, key). The track names the folder whose
-``Gamedata.bgd`` is opened, and the key is looked up among the stage keys at the start of
+How the game finds a Crash event (USA executable): a slot's pair (track, key) names the folder
+whose ``Gamedata.bgd`` is opened, and the key is looked up among the stage keys at the start of
 that file (``+0x8``, count ``+0x260``); the stage descriptor at the matching pointer
-(``+0x198``) is read (FUN_003bab10, FUN_0014f050). STAGEHED.BIN repeats the pair in the
-slot's row. So moving a slot to another track means: a stage with the slot's key in that
-track's file, and the new track in both pairs.
+(``+0x198``) is read (FUN_003bab10, FUN_0014f050). The World Tour takes the pair from the slot's
+progression record (PRGDATA.BIN; STAGEHED.BIN repeats it in the slot's row), but Single Event,
+the multiplayer Crash setup and other menus make the track out of the key's own characters
+(FUN_003e8fc0, see the executable patch below). So moving a slot to another track means: a stage
+with the slot's key in that track's file, the new track in both pairs, and the patched lookup.
 
 A track without Crash events has only race stages and no free sectors, so the level takes
 the place of the online single-race stage (header key ``ONSGRCF``), whose traffic block is
@@ -34,15 +39,26 @@ The level's two cameras (resources/camera_paths.py): the intro (DATA/INTRO.KFS, 
 event key) and the score screen's camera (DATA/AFTER.KFS, found by the level number). follow_rail
 lays them along the car's road at the new place from the plan's camera rail, as the editor's Move
 does; move_camera moves and turns the old paths instead (the test transfers did that).
+
+For the editor: ``transfer_targets`` lists the tracks a level can go to, ``variant_names`` their
+route names (from the executable's track table), ``staged_track`` builds the new track's file
+with the level in it as the level is on disk, ``hosted_event`` is the level as it is found
+there, and ``stage_for_export`` adds what an export writes besides the level's own edits: that
+track file with the race gates moved, and the slot's pair in STAGEHED.BIN and PRGDATA.BIN.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import hashlib
+from pathlib import Path
+import re
 import struct
 
-from editor.catalog import encode_identifier
+from editor.catalog import decode_identifier, encode_identifier
 from resources.camera_paths import after_key, follow_rail, move_camera  # noqa: F401 (a transfer sets both cameras)
-from resources.traffic_waves import TRAM_TYPE
+from resources.crash_events import bgd_path, stagehed_path
+from resources.native_traffic import read_groups
+from resources.traffic_waves import TRAM_TYPE, read_waves
 
 SECTOR = 0x800
 HEADER_KEYS = 0x8
@@ -53,6 +69,7 @@ STAGE_PAIR = 0x390
 STAGE_FIELDS = (0x3A0, 0x3BC)   # goals, Crashbreaker count, cars, laps
 RACER_TABLE = 0x390             # six 0x98-byte racer entries at the start of a descriptor
 STAGEHED_TABLE, STAGEHED_STRIDE = 0x278, 0x3E0
+STAGEHED_COUNT = 0x260         # the number of rows
 HOST_KEY = "ONSGRCF"            # ASSUMPTION A-0001: the online single-race stage is not used offline
 BLOCK_VERSION = 8
 BLOCK_HEADER = 0xC0
@@ -62,6 +79,10 @@ GROUP_RECORD = struct.Struct("<Q4I")
 GROUP_AUX = (100, 0, 1, 0)
 PHYSICAL_ORDER = (0, 1, 3, 4, 2, 5)
 GATES = 0x1E0                   # resource 0: four 0x20-byte race gates (point, radius, direction)
+EXECUTABLE = "SLUS_210.50"
+VARIANTS, VARIANT_LABELS, VARIANT_COUNT = 0x3CC560, 0x3CC680, 36   # its track table: identifiers, then labels
+PRGDATA = "DATA/PRGDATA.BIN"
+TRACK_ID = re.compile(r"(US|EU|AS)_[CMP][0-9]+_V[0-9]+")
 
 
 def _u32(data, offset):
@@ -257,3 +278,226 @@ def retarget_slot(stagehed: bytes, prgdata: bytes, old_pair: tuple[int, int], tr
         results.append(data[:position] + new + data[position + len(old):])
     return results[0], results[1]
 
+
+
+# The executable patch (ASSUMPTION A-0002, NOT VALIDATED: in PCSX2, in memory and then from the
+# editor's test ISO, it made Single Event > Crash load a moved level's new track; the other menus
+# that ask FUN_003e8fc0, such as the multiplayer Crash setup, were not run).
+#
+# Single Event's Crash menu (FUN_003c9340), the multiplayer Crash setup (FUN_0030be20) and other
+# menus ask FUN_003e8fc0 for an event's track, and that function makes it out of the key's own
+# characters 7-12 ("1G0304USC1V2" -> "US_C1_V2"); only the World Tour reads the pair of the
+# slot's PRGDATA.BIN record (FUN_0030c560). The Crash menus also sort the levels into regions and
+# areas by those characters (FUN_003e9240, FUN_003e9150), so a key cannot be renamed. The patch
+# replaces FUN_003e8fc0, in the same 28 instructions, with: the track of the STAGEHED.BIN row
+# whose key is the one asked for (the loaded file is at *STAGEHED_LOADED, as FUN_0030ce20 reads
+# it), else the original rule. In the original files each of the 196 keyed rows names the track
+# its key's characters give, so only a moved level's answer changes.
+TRACK_LOOKUP = 0x3E8FC0                 # FUN_003e8fc0 (key -> track), 0x70 bytes
+TRACK_LOOKUP_SIZE = 0x70
+TRACK_LOOKUP_SHA256 = "c67697eb6733694e13d54b72a212d9b1c1a56d151b00f5f6695a4b373c0fad58"   # its original bytes
+STAGEHED_LOADED = 0x51A86C              # pointer to STAGEHED.BIN as loaded at boot (FUN_00131480)
+DECODE_ID, ENCODE_ID = 0x21ADF0, 0x21AEF0   # identifier -> 12 characters and a NUL; string -> identifier
+# PCSX2 knows a game by the XOR of its executable's 32-bit words (the CRC, BEBF8793 for the USA
+# release) and finds the player's patches, cheats (cheats/BEBF8793.pnach) and savestates by it. The
+# patch keeps that CRC by changing this word of the zero bytes between the ELF's program headers and
+# its first segment, which are never loaded.
+CRC_WORD = 0xFC
+_REGISTERS = {"zero": 0, "v0": 2, "v1": 3, "a0": 4, "a1": 5, "a2": 6, "t0": 8, "t1": 9, "sp": 29, "ra": 31}
+
+
+def _immediate(op, rs, rt, value):
+    return (op << 26) | (_REGISTERS[rs] << 21) | (_REGISTERS[rt] << 16) | (value & 0xFFFF)
+
+
+def track_lookup_code() -> bytes:
+    """The 28 MIPS (R5900) instructions that replace FUN_003e8fc0. The key comes in a0 (64 bits)
+    and the track goes out in v0. The loop has two branches, so the R5900 short-loop erratum
+    (a loop of six instructions or fewer with a single branch) does not apply."""
+    high = (STAGEHED_LOADED + 0x8000) >> 16
+    low = STAGEHED_LOADED - (high << 16)
+    row_key = STAGEHED_TABLE + STAGE_PAIR + 8      # 0x610: the first row's key, from the file's start
+    row_track = STAGEHED_TABLE + STAGE_PAIR        # 0x608
+    loop, text, back = 6, 12, 25
+    words = [
+        _immediate(0x09, "sp", "sp", -0x20),           # 0  addiu sp,sp,-0x20
+        _immediate(0x0F, "zero", "v0", high),          # 1  lui   v0,high
+        _immediate(0x23, "v0", "v1", low),             # 2  lw    v1,low(v0)       the loaded STAGEHED.BIN
+        _immediate(0x04, "v1", "zero", text - 4),      # 3  beq   v1,zero,text     not loaded: the original rule
+        _immediate(0x3F, "sp", "ra", 0),               # 4  sd    ra,0(sp)         (delay slot)
+        _immediate(0x23, "v1", "a2", STAGEHED_COUNT),  # 5  lw    a2,0x260(v1)     row count
+        _immediate(0x37, "v1", "t0", row_key),         # 6  ld    t0,0x610(v1)     loop: the row's key
+        _immediate(0x37, "v1", "v0", row_track),       # 7  ld    v0,0x608(v1)     and its track
+        _immediate(0x04, "t0", "a0", back - 9),        # 8  beq   t0,a0,back       found: return the track
+        _immediate(0x09, "a2", "a2", -1),              # 9  addiu a2,a2,-1         (delay slot)
+        _immediate(0x07, "a2", "zero", loop - 11),     # 10 bgtz  a2,loop
+        _immediate(0x09, "v1", "v1", STAGEHED_STRIDE), # 11 addiu v1,v1,0x3E0      (delay slot) next row
+        (0x03 << 26) | (DECODE_ID >> 2),               # 12 jal   decode           text: the original rule
+        _immediate(0x09, "sp", "a1", 0x10),            # 13 addiu a1,sp,0x10       (delay slot) 12 characters
+        _immediate(0x25, "sp", "t0", 0x16),            # 14 lhu   t0,0x16(sp)      characters 7-8
+        _immediate(0x25, "sp", "t1", 0x18),            # 15 lhu   t1,0x18(sp)      characters 9-10
+        _immediate(0x09, "zero", "v0", 0x5F),          # 16 li    v0,'_'
+        _immediate(0x29, "sp", "t0", 0x14),            # 17 sh    t0,0x14(sp)
+        _immediate(0x28, "sp", "v0", 0x16),            # 18 sb    v0,0x16(sp)
+        _immediate(0x28, "sp", "t1", 0x17),            # 19 sb    t1,0x17(sp)
+        (_REGISTERS["t1"] << 16) | (_REGISTERS["t1"] << 11) | (8 << 6) | 0x02,   # 20 srl t1,t1,8
+        _immediate(0x28, "sp", "t1", 0x18),            # 21 sb    t1,0x18(sp)
+        _immediate(0x28, "sp", "v0", 0x19),            # 22 sb    v0,0x19(sp)      0x14: "US_C1_V2" (11-12 in place)
+        (0x03 << 26) | (ENCODE_ID >> 2),               # 23 jal   encode
+        _immediate(0x09, "sp", "a0", 0x14),            # 24 addiu a0,sp,0x14       (delay slot)
+        _immediate(0x37, "sp", "ra", 0),               # 25 ld    ra,0(sp)         back
+        (_REGISTERS["ra"] << 21) | 0x08,               # 26 jr    ra
+        _immediate(0x09, "sp", "sp", 0x20),            # 27 addiu sp,sp,0x20       (delay slot)
+    ]
+    code = struct.pack(f"<{len(words)}I", *words)
+    assert len(code) == TRACK_LOOKUP_SIZE
+    return code
+
+
+def _elf_offset(exe: bytes, address: int, size: int) -> int:
+    """File offset of ``size`` bytes at ``address`` in a loadable segment of the ELF ``exe``."""
+    if exe[:4] != b"\x7fELF":
+        raise ValueError("The executable is not an ELF file.")
+    table, = struct.unpack_from("<I", exe, 0x1C)
+    count, = struct.unpack_from("<H", exe, 0x2C)
+    for index in range(count):
+        kind, offset, start, _physical, file_size = struct.unpack_from("<5I", exe, table + 32 * index)
+        if kind == 1 and start <= address and address + size <= start + file_size:
+            return offset + address - start
+    raise ValueError("The executable has no code at the track lookup's address.")
+
+
+def elf_crc(exe: bytes) -> int:
+    """PCSX2's CRC of an executable: the XOR of its little-endian 32-bit words."""
+    crc = 0
+    for (word,) in struct.iter_unpack("<I", exe[:len(exe) // 4 * 4]):
+        crc ^= word
+    return crc
+
+
+def _crc_word(exe: bytes) -> int:
+    """CRC_WORD, after checking that it lies after the program headers and before every loaded byte."""
+    table, = struct.unpack_from("<I", exe, 0x1C)
+    count, = struct.unpack_from("<H", exe, 0x2C)
+    segments = [struct.unpack_from("<5I", exe, table + 32 * index) for index in range(count)]
+    loaded = [offset for _kind, offset, _start, _physical, size in segments if size]
+    if not (table + 32 * count <= CRC_WORD and CRC_WORD + 4 <= min(loaded, default=0)):
+        raise ValueError("The executable has no unused header bytes to keep its CRC with.")
+    return CRC_WORD
+
+
+def patch_track_lookup(exe: bytes, *, original_sha256: str | None = None) -> bytes:
+    """``exe`` (SLUS_210.50) with FUN_003e8fc0 replaced by track_lookup_code (unchanged when it
+    already is) and its CRC kept (CRC_WORD). ASSUMPTION A-0002: the patched lookup is what the
+    Crash menus use."""
+    offset = _elf_offset(exe, TRACK_LOOKUP, TRACK_LOOKUP_SIZE)
+    code = track_lookup_code()
+    current = exe[offset:offset + TRACK_LOOKUP_SIZE]
+    if current == code:
+        return exe
+    if hashlib.sha256(current).hexdigest() != (original_sha256 or TRACK_LOOKUP_SHA256):
+        raise ValueError("The executable is not the USA release the track lookup patch was made for.")
+    if offset % 4:
+        raise ValueError("The track lookup is not word-aligned in the executable.")
+    word = _crc_word(exe)
+    change = 0
+    for (before,), (after,) in zip(struct.iter_unpack("<I", current), struct.iter_unpack("<I", code)):
+        change ^= before ^ after
+    patched = bytearray(exe)
+    patched[offset:offset + TRACK_LOOKUP_SIZE] = code
+    struct.pack_into("<I", patched, word, struct.unpack_from("<I", exe, word)[0] ^ change)
+    return bytes(patched)
+
+
+def variant_names(root) -> dict:
+    """Route name of each track variant ("EU_P2_V1": "Continental Run Eastbound"), from the USA
+    executable's track table and GLOBALUS.BIN; {} when either is missing or not that layout."""
+    try:
+        exe = (Path(root) / EXECUTABLE).read_bytes()
+        text = (Path(root) / "DATA" / "GLOBALUS.BIN").read_bytes()
+        count, table = struct.unpack_from("<2I", text, 8)
+        names = {}
+        for index in range(VARIANT_COUNT):
+            track = decode_identifier(struct.unpack_from("<Q", exe, VARIANTS + 8 * index)[0])
+            label = struct.unpack_from("<I", exe, VARIANT_LABELS + 4 * index)[0]
+            if not TRACK_ID.fullmatch(track) or not 0 <= label < count:
+                return {}
+            start, end = struct.unpack_from("<2I", text, table + 4 * label)
+            names[track] = text[start:end].decode("utf-16le").rstrip("\0").title()
+        return names
+    except (OSError, ValueError, struct.error, UnicodeDecodeError):
+        return {}
+
+
+def transfer_targets(root) -> list[str]:
+    """The track variants a level can move to: those with no Crash events of their own whose
+    online race stage has a traffic block of its own (find_host)."""
+    targets = []
+    for path in sorted((Path(root) / "TRACKS").glob("*/*/GAMEDATA.BGD")):
+        track = f"{path.parent.parent.name}_{path.parent.name}"
+        if not TRACK_ID.fullmatch(track):
+            continue
+        try:
+            data = path.read_bytes()
+            if any(decode_identifier(key).startswith("1G") for key in directory(data)[0]):
+                continue
+            find_host(data)
+        except (OSError, ValueError, struct.error):
+            continue
+        targets.append(track)
+    return targets
+
+
+def staged_track(root, event, track: str) -> tuple[bytes, Host]:
+    """(``track``'s file with its online race stage holding ``event``'s level as the level is on
+    disk, the host stage). The level's edits (waves, start, models, goals) go on top of it."""
+    if track == event.track:
+        raise ValueError("The level is already on that track.")
+    level = bgd_path(root, event.track).read_bytes()
+    target = bgd_path(root, track).read_bytes()
+    if any(decode_identifier(key).startswith("1G") for key in directory(target)[0]):
+        raise ValueError(f"{track} has Crash events of its own; a level can only go to a track without them.")
+    host = find_host(target)
+    check_level(level, event.event_offset, read_waves(level, event.event_offset))
+    block = crash_block(target[host.block:host.block + host.room], read_groups(level, event.event_offset),
+                        host.room - SECTOR)
+    staged = host_stage(target, host, level, event.bgd_stage_offset, encode_identifier(track),
+                        encode_identifier(event.key), block)
+    return staged, host
+
+
+def hosted_event(event, track: str, host: Host):
+    """``event`` as it is found once its level is on ``track``: in the host stage, with its block."""
+    return replace(event, track=track, bgd_stage_offset=host.descriptor, event_offset=host.block)
+
+
+def stage_for_export(root, event, track: str, movers, current: dict, schedule=None):
+    """Put ``event``'s level on ``track`` for an export and return the event as it is found there.
+
+    ``current`` (relative path -> bytes, as resources/native_edit.prepare_changes chains files)
+    receives ``track``'s file with the level's stage (its race gates moved and turned by
+    ``movers``, every move of "Move the whole level" in order), STAGEHED.BIN and PRGDATA.BIN
+    with the slot's pair naming ``track``, and the executable with the patched track lookup
+    (patch_track_lookup). ``schedule``, the waves the export will write, must have no trams.
+    ASSUMPTION A-0001: the stage it takes is not used offline. ASSUMPTION A-0002: the Crash
+    menus then load ``track``.
+    """
+    if schedule is not None and any(v.kind == TRAM_TYPE for wave in schedule.waves for lane in wave.lanes
+                                    for v in lane.vehicles):
+        raise ValueError("This level has trams, which moving it to another track does not carry yet.")
+    staged, host = staged_track(root, event, track)
+    for mover in movers:
+        staged = move_gates(staged, host.grid_offset, mover)
+    root = Path(root)
+    track_rel = bgd_path(root, track).relative_to(root).as_posix()
+    if track_rel in current:
+        raise ValueError(f"Two levels are moved to {track}; a track takes only one.")
+    stage_rel = stagehed_path(root).relative_to(root).as_posix()
+    stage = current.get(stage_rel) or stagehed_path(root).read_bytes()
+    progression = current.get(PRGDATA) or (root / PRGDATA).read_bytes()
+    current[stage_rel], current[PRGDATA] = retarget_slot(
+        stage, progression, (encode_identifier(event.track), encode_identifier(event.key)), encode_identifier(track))
+    # ASSUMPTION A-0002: with the patched lookup the Crash menus load the track of the slot's STAGEHED row.
+    current[EXECUTABLE] = patch_track_lookup(current.get(EXECUTABLE) or (root / EXECUTABLE).read_bytes())
+    current[track_rel] = staged
+    return hosted_event(event, track, host)

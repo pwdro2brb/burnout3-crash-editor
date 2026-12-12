@@ -14,6 +14,7 @@ from tkinter import filedialog, messagebox, ttk
 from editor import theme
 from editor.catalog import traffic_catalog
 from editor.start_tab import StartTab
+from resources import track_transfer as tt
 from resources.crash_events import bgd_path, load_crash_events
 from resources.event_places import level_numbers, places, start_transform
 from resources.model_swap import (
@@ -63,6 +64,9 @@ class NativeEventsWindow(tk.Toplevel):
         self.track_bytes = None
         self.track_draft = None
         self.roads = {}
+        self._roads_cache = {}
+        self.targets = []        # tracks a level can move to (resources/track_transfer.py)
+        self.track_names = {}    # track variant -> route name
         self.start = None
         self.schedule = None
         self.swaps = ()
@@ -307,14 +311,18 @@ class NativeEventsWindow(tk.Toplevel):
         if self.track_bytes is None or not self.event:
             self.track_draft = None
             return
-        track = self.track_bytes
-        if self.swaps:
-            track = replace_models(track, self.event.event_offset, dict(self.swaps))
-        if self.additions:
-            track = add_models(track, self.event.event_offset, self.additions)
+        track = self.with_models(self.track_bytes, self.event.event_offset)
         self.track_draft = track
         if self.schedule is not None and (self.swaps or self.additions):
             self.schedule = replace(self.schedule, models=read_waves(track, self.event.event_offset).models)
+
+    def with_models(self, data, offset):
+        """``data`` with this event's replaced and added models in the block at ``offset``."""
+        if self.swaps:
+            data = replace_models(data, offset, dict(self.swaps))
+        if self.additions:
+            data = add_models(data, offset, self.additions)
+        return data
 
     def replace_model(self):
         rows = self.models.selection()
@@ -1778,15 +1786,17 @@ class NativeEventsWindow(tk.Toplevel):
                 found = places(folder, events)
             except (OSError, ValueError):
                 found = {}
-            return events, found
+            return events, found, tt.transfer_targets(folder), tt.variant_names(folder)
 
         def loaded(result):
-            events, found = result
+            events, found, targets, names = result
             if not self.can_discard():
                 self.status.set("The current folder and edits were kept.")
                 return
             self.game = folder
             self.event = self.track = None
+            self._roads_cache = {}
+            self.targets, self.track_names = targets, names
             self.events.clear()
             if self.query.get():
                 self.query.set("")
@@ -1836,6 +1846,52 @@ class NativeEventsWindow(tk.Toplevel):
             self.focus_event(self.event_list.get_children()[0])
         else:
             self.clear_event()
+
+    def track_label(self, track):
+        """A track variant with its route name: "EU_P2_V1 · Continental Run Eastbound"."""
+        name = self.track_names.get(track)
+        return f"{track} · {name}" if name else track
+
+    def _load_roads(self, track):
+        """Make ``track``'s roads the ones every tab draws."""
+        if self.track != track:
+            if track not in self._roads_cache:
+                self._roads_cache[track] = read_roads(bgd_path(self.game, track), max_samples_per_path=64)
+            self.roads = self._roads_cache[track]
+            self.track = track
+
+    def roads_of(self, track):
+        """The roads of any track (cached)."""
+        if track not in self._roads_cache:
+            self._roads_cache[track] = read_roads(bgd_path(self.game, track), max_samples_per_path=64)
+        return self._roads_cache[track]
+
+    def show_level_on(self, track):
+        """Show the open level on ``track`` (None: on its own track, as on disk): the event as it is
+        found there, that track's file with the level in it (resources/track_transfer.py) and its
+        roads, so the waves, models and start tabs edit the level where "Move the whole level"
+        took it."""
+        original = self.events[self.event.key]
+        if track is None or track == original.track:
+            data, event = bgd_path(self.game, original.track).read_bytes(), original
+        else:
+            data, host = tt.staged_track(self.game, original, track)
+            event = tt.hosted_event(original, track, host)
+        self.event, self.track_bytes = event, data
+        self._load_roads(event.track)
+        self._space_base = (None, None)
+        self._rebuild_draft()
+        self._set_heading()
+        self.map_info.set(f"{self.roads['path_count']} traffic paths on this track · X/Z view")
+        self.draw()
+
+    def _set_heading(self):
+        event = self.events.get(self.event.key, self.event)
+        number = self.numbers.get(event.key)
+        shared = [str(self.numbers.get(k, "?")) for k in self.places.get(event.key, {}).get("shared_with", [])]
+        self.heading.set((f"Level {number}  ·  " if number else "") + f"{event.title}  ·  {event.track}  ·  {event.key}"
+                         + (f"  ·  moved to {self.track_label(self.event.track)}" if self.event.track != event.track
+                            else f"  ·  same start as level {', '.join(shared)}" if shared else ""))
 
     def get_draft(self):
         grid, grid_from, moved = self.start_tab.draft()
@@ -1891,9 +1947,7 @@ class NativeEventsWindow(tk.Toplevel):
             path = bgd_path(self.game, event.track)
             data = path.read_bytes()
             orders = read_groups(data, event.event_offset)
-            if self.track != event.track:
-                self.roads = read_roads(path, max_samples_per_path=64)
-                self.track = event.track
+            self._load_roads(event.track)
         except (OSError, ValueError) as exc:
             self.status.set(str(exc))
             return
@@ -1919,15 +1973,20 @@ class NativeEventsWindow(tk.Toplevel):
         self.initials[event.key] = (event, self.initial)
         (self.orders, fields, count, self.schedule, self.swaps, self.additions,
          draft_grid, grid_from, moved) = self.drafts.get(event.key, self.initial)
-        self.start_tab.load(event, data, grid, draft_grid, grid_from, moved)
+        if moved is not None and moved.track:
+            # The level was moved to another track: edit it there (show_level_on).
+            try:
+                self.track_bytes, host = tt.staged_track(self.game, event, moved.track)
+                self.event = tt.hosted_event(event, moved.track, host)
+                self._load_roads(moved.track)
+            except (OSError, ValueError) as exc:
+                self.status.set(f"The level cannot be shown on {moved.track}: {exc}")
+        self.start_tab.load(self.event, self.track_bytes, grid, draft_grid, grid_from, moved)
         try:
             self._rebuild_draft()
         except ValueError as exc:
             self.status.set(str(exc))
-        number = self.numbers.get(event.key)
-        shared = [str(self.numbers.get(k, "?")) for k in self.places.get(event.key, {}).get("shared_with", [])]
-        self.heading.set((f"Level {number}  ·  " if number else "") + f"{event.title}  ·  {event.track}  ·  {event.key}"
-                         + (f"  ·  same start as level {', '.join(shared)}" if shared else ""))
+        self._set_heading()
         self.fill_models()
         aligned = event.thresholds == event.bgd_thresholds
         for entry, value in zip(self.fields, fields):
@@ -2010,7 +2069,7 @@ class NativeEventsWindow(tk.Toplevel):
             if wrecks is None or not 6 <= wrecks <= 15:
                 raise ValueError(f"{title}: use a whole number from 6 to 15 for the Crashbreaker.")
         base = initial[3]
-        if base is not None and (swaps or additions):
+        if base is not None and (swaps or additions) and not (moved is not None and moved.track):
             if track_draft is None:
                 track_draft = bgd_path(self.game, event.track).read_bytes()
                 if swaps:
@@ -2041,6 +2100,13 @@ class NativeEventsWindow(tk.Toplevel):
                 options.update(camera_rail=moved.rail, level=self.numbers.get(event.key))
             else:
                 options.update(camera_moves=moved.movers, level=self.numbers.get(event.key))
+            if moved.track:
+                # Moved to another track (experimental, resources/track_transfer.py): its stage there gets
+                # the waves and the start in that track's terms, every time.
+                options.update(transfer=(moved.track, moved.movers), waves=schedule, start_grid=grid,
+                               expected_start_grid=initial[6])
+                options.pop("expected_waves", None)
+                options.pop("start_grid_from", None)
         return orders, goals, options
 
     def export(self, to_iso):
@@ -2048,7 +2114,7 @@ class NativeEventsWindow(tk.Toplevel):
         if not self.event or self.job is not None:
             return
         self.remember_draft()
-        event, game = self.event, self.game
+        event, game = self.events.get(self.event.key, self.event), self.game   # (as on disk, if moved to another track)
         current = self.get_draft()
         try:
             plan = self._export_plan(event, current, self.initial, self.track_draft)
@@ -2084,6 +2150,8 @@ class NativeEventsWindow(tk.Toplevel):
             if not source:
                 return
             name = event.title.strip() if len(jobs) == 1 else f"{len(jobs)} events"
+            if any("transfer" in p[2] for _e, _d, p in jobs):
+                name += " - moved to another track (NOT VALIDATED)"   # ASSUMPTION A-0001 (track_transfer.py)
             dest = filedialog.asksaveasfilename(parent=self, title="Choose a new ISO file", initialdir=game.parent,
                     initialfile=name + " - edited.iso", defaultextension=".iso",
                     filetypes=[("ISO", "*.iso")])

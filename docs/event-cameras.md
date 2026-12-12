@@ -121,7 +121,8 @@ the part of the curve nearest a list of cars, read as the cars of the crash
 
 ## Road cameras for a moved level
 
-**Move the whole level to** in the editor lays both paths of the level along the car's
+**Move the whole level** in the editor (to a junction or a road spot, of the level's track
+or of a track without Crash events) lays both paths of the level along the car's
 road at the new place (`follow_rail`), from the camera rail that comes with the move
 (`resources/relocate.camera_rail`):
 

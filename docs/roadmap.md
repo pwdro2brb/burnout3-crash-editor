@@ -25,8 +25,15 @@ The GitHub issues hold the completion criteria and results as the research advan
 1. **Start, pickups and ramps**: done in the **Start and pickups** tab (move the start
    along a road, place, add, remove or change pickups and ramps, copy another event's
    start grid). The moved start and the pickup and ramp edits worked in play tests.
-2. **Levels at new places**: done. **Move the whole level to** puts a level at any
-   junction of its track. The first test ISO showed an empty map at the new places,
+2. **Levels at new places**: done. **Move the whole level** puts a level at any
+   junction of its track, or at any spot of a road (**Road spot**: highways have few
+   junctions), and recreates on another road the lanes with no counterpart there instead
+   of leaving them out ([event structure](event-structure.md#road-spots-and-recreated-lanes)).
+   Roads that run into the game's walls (the glowing barriers that close the roads a
+   track does not use) are not used for the start or the drive
+   ([the game's walls](event-structure.md#the-games-walls), ASSUMPTION A-0003); level 76
+   at a road spot, unplayable behind a wall at first, worked in the user's play test with
+   the wall-checked start. The first test ISO showed an empty map at the new places,
    because the start kept its old streaming section; with the section written, the
    second loaded the map but the game's red barrier stood before each junction, because
    the cars drove towards lower section numbers. The editor now brings the car in
@@ -39,11 +46,15 @@ The GitHub issues hold the completion criteria and results as the research advan
    a research prototype (`scripts/resources/track_transfer.py`, U-0006 answered). The
    level takes the place of the track's online race stage, with a Crash traffic block
    built from the track's own race traffic, at a junction of the new track; its slot then
-   names the new track. Trailer Trash on US_P1_V1 and Marina Mayhem on US_M1_V1 played to
-   the results in PCSX2, and an offline race on the edited track still ran
+   names the new track. Single Event takes a level's track from its key, so the export
+   also patches the executable's track lookup, keeping PCSX2's CRC (ASSUMPTION A-0002).
+   T-boned on Continental Run (EU_P2_V1) played to the results in PCSX2 and in the user's
+   play test; an earlier run without the patch had been misread as working
    ([event structure](event-structure.md#a-crash-level-on-a-race-only-track-research-prototype)).
-   Next: the user's play test, the other offline modes (U-0010), then the editor (pick a
-   track and a junction for **Move the whole level to**).
+   The editor offers it as an experiment (NOT VALIDATED, A-0001): **Move the whole level ·
+   track** lists the 15 tracks without Crash events, one level per track. Next: the
+   multiplayer Crash setup, the World Tour and the other offline modes on such a track
+   (U-0010).
 4. **Resource 0 race gates** (`+0x1E0`, `+0x220`): the second pair uses the model
    `finish` and shows on a race's last lap; check whether either pair matters in a Crash.
 5. **Results tally camera**: needs savestates taken during the tally.
