@@ -18,10 +18,11 @@ from typing import Any, Callable, Protocol
 from resources.traffic_waves import density_warning
 
 from editor import theme
+from editor.app_paths import home
 
 
-EXPORT_DIRECTORY = Path(__file__).resolve().parents[2] / 'outputs' / 'events'
-PROJECT_DIRECTORY = Path(__file__).resolve().parents[2] / 'outputs' / 'projects'
+EXPORT_DIRECTORY = home() / 'outputs' / 'events'
+PROJECT_DIRECTORY = home() / 'outputs' / 'projects'
 NOMINAL_KMH_PER_CONTROL = 1.609344
 
 
@@ -2052,7 +2053,7 @@ class EditorApp:
             return None
         parent = filedialog.askdirectory(parent=self.root, title='Choose where to create the new project folder',
                                         mustexist=True, initialdir=str(PROJECT_DIRECTORY if PROJECT_DIRECTORY.is_dir()
-                                            else Path(__file__).resolve().parents[2]))
+                                            else home()))
         if not parent:
             return None
         try:

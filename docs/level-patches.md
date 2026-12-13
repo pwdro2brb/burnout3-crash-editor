@@ -27,7 +27,8 @@ so the person who receives the patch needs their own original ISO.
 ## Build an ISO from patches
 
 - **Level patches… → Build an ISO from patches**: choose one or more patches and the
-  original ISO. The new ISO is verified on disk like any other copy.
+  original ISO. The new ISO is verified on disk like any other copy. The Windows release
+  ([for players](../README.md#for-players)) has the same window and needs no Python.
 - From the command line:
 
   ```powershell
