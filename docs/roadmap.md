@@ -3,20 +3,20 @@
 The **first playable milestone** is to enter Grand Slam from the menu, find the first
 red car somewhere else on the same street and be able to crash into it. With the
 [traffic waves](traffic-waves.md) decoded, the data that place that car are known and
-editable; a test ISO is waiting for the play test. [History and evidence](project-history.md)
+editable; the user's play test of the waves test ISO confirmed the edits work (28/11/2026). [History and evidence](project-history.md)
 
 ## Eight steps
 
 The GitHub issues hold the completion criteria and results as the research advances.
 
-| Step | Deliverable | Status (26/11/2026) | How to recognize the result |
+| Step | Deliverable | Status (12/12/2026) | How to recognize the result |
 | ---: | --- | --- | --- |
 | 1 | Identify the origin of the red car in Grand Slam. | **Found.** Wave 1, lane P21, 4th placed vehicle: `COMPCAR14` at distance 1486.08. | The path, direction and condition that bring the car onto the road are explained. [Issue #1](https://github.com/pwdro2brb/burnout3-crash-editor/issues/1) |
 | 2 | Move a vehicle persistently on the ISO. | **Done.** The user played the waves test ISO and confirmed the edited waves work (28/11/2026). | An isolated edit changes where the car appears relative to a street landmark; re-entering from the menu brings it back to the chosen point, it follows the lane and takes part in the crash. [Issue #2](https://github.com/pwdro2brb/burnout3-crash-editor/issues/2) |
 | 3 | Edit the position on the event map. | **Partly.** The Traffic waves tab draws lanes, placed vehicles and entries; distances are typed, not dragged yet. | The author picks the target, tells lane, direction and overlapping roads apart, chooses the destination and repeats the edit without typing coordinates. [Issue #3](https://github.com/pwdro2brb/burnout3-crash-editor/issues/3) |
 | 4 | Add and remove traffic in the native definition. | **Done** (vehicles, lanes and waves, within the free space of the event block); the user confirmed it works in every level they tried. | One variant gains a car and another loses the chosen vehicle; it also works for traffic that enters after the start. [Issue #4](https://github.com/pwdro2brb/burnout3-crash-editor/issues/4) |
 | 5 | Tune behaviour and special vehicles. | **Mostly done.** Lane speeds are editable per wave (play-tested: a lane at speed 10 crawled), models can be replaced or added from other events (play-tested with the tuk-tuk). | Speed and spacing on a free road and in a queue; oncoming traffic, stopped vehicles, buses and cab-with-trailer keep their link while turning and crashing. [Issue #5](https://github.com/pwdro2brb/burnout3-crash-editor/issues/5) |
-| 6 | Create a Crash at another junction of an existing track. | **Research started** ([event structure](event-structure.md)): the traffic paths cover the whole track, so a level needs a new start grid, preview route and traffic. Next: copy or move the start grid, then a test ISO. | Inside an existing menu entry, the player starts, reaches the new junction, causes the crash and reaches the results screen; the round can be repeated. [Issue #6](https://github.com/pwdro2brb/burnout3-crash-editor/issues/6) |
+| 6 | Create a Crash at another junction of an existing track. | **Done.** **Move the whole level** puts a level at any junction or road spot of its track, and, as an experiment (NOT VALIDATED), on one of the 15 tracks without Crash events ([new levels](#new-levels-next-steps)). Play-tested: levels 2, 4 and 26 at new junctions, level 76 at a road spot, T-boned on Continental Run and an ISO with eight edited levels (12/12/2026). | Inside an existing menu entry, the player starts, reaches the new junction, causes the crash and reaches the results screen; the round can be repeated. [Issue #6](https://github.com/pwdro2brb/burnout3-crash-editor/issues/6) |
 | 7 | Reopen and share a native edit project. | **Done.** Every disc edit travels as a [level patch](level-patches.md) (`.b3patch`): Build ISO copy writes one, several go into one ISO when they change different levels, and **Open ISO…** reopens an edited ISO to keep editing it. The eight test ISOs built so far rebuild bit for bit from their patches, and seven of them (the eighth is an older version of the same two levels) merge into one ISO. The user played it on 12/12/2026 and reported that everything works, then built a new ISO on top of it with **Open ISO…**; that ISO's patch, laid after the merged ISO's, gives exactly its files. | Two people with identical extractions apply the same project and get the same files; two events sharing a track keep both edits. [Issue #7](https://github.com/pwdro2brb/burnout3-crash-editor/issues/7) |
 | 8 | Investigate an own menu entry and progress. | **Answered by static analysis: not viable.** The executable keeps exactly 100 levels in fixed tables, loops, name arithmetic and the player profile ([level limit](level-limit.md)); any of the 100 can be remade instead. | If extending the catalogue is viable, an extra event appears next to the original 100, opens by name and keeps its medal after restarting the game. [Issue #8](https://github.com/pwdro2brb/burnout3-crash-editor/issues/8) |
 
@@ -73,6 +73,9 @@ The GitHub issues hold the completion criteria and results as the research advan
 
 ## Toward a new junction (step 6)
 
+Step 6 is done (see the table and [new levels](#new-levels-next-steps)); this section keeps the
+research notes from before it.
+
 To move the crash itself, the following event data still need to be decoded, all in
 the same event block or its descriptor:
 
@@ -97,8 +100,8 @@ the same event block or its descriptor:
 
 - **Done (file side):** replace a model with one that another event uses in the same
   group, and add a model to events that load fewer than 12
-  ([model replacement](model-replacement.md)). Waiting for play tests of
-  `Grand Slam - models test.iso` and `Grand Slam - speed and added model test.iso`.
+  ([model replacement](model-replacement.md)). Play-tested with the tuk-tuk in Grand Slam
+  (step 5 in the table).
 - **Out of reach for now:** garage (player) cars as traffic, and loading a model that
   the event did not load while the event is running.
 
