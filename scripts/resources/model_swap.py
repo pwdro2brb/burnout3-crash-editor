@@ -13,8 +13,8 @@ Evidence (USA disc, all 100 Crash events):
 A replacement therefore rewrites those 8-byte IDs and nothing else; sizes and
 counts never change. A replacement must come from the same group in another
 event (``CANDIDATES``), so the vehicle type the waves use stays valid. Models
-never seen in a Crash event (lumber trailer HEVYCAR28, the TSPC trams) and the
-player cars from the garage are not offered.
+never seen in a Crash event (lumber trailer HEVYCAR28) and the player cars from
+the garage are not offered.
 
 *Adding* a model (``add_models``) grows a group. In all 100 events the six
 group arrays are the last referenced data of the block, and the game relocates
@@ -32,6 +32,13 @@ stored at +0x00, +0x08, +0x10, +0x18 or +0x20 (``header_models``). 23 of the 100
 events use one (a tram or another TSPC vehicle); Cool for Crash already fills all
 12 slots that way. A 13th model overwrites the slot pointers and the event never
 finishes loading, which is what the user saw after adding HEVYCAR19 to it.
+
+*Adding the tram* (``add_tram``, or ``TRAM_MODEL`` in ``add_models``) writes its ID
+in the header slot every original tram uses (+0x10, bit 0x04 of +0xB5) and adds one
+to the header model count at +0xB6; then any wave vehicle can be a tram (type 8).
+A play test loaded it in Grand Slam, a level of a track without trams, where the
+trams drove along the roads and crashed like traffic (docs/trams-and-trains.md).
+The trains are not offered: they run on rails outside the playable area.
 """
 from __future__ import annotations
 
@@ -39,14 +46,13 @@ import struct
 
 from editor.catalog import classify_model, encode_identifier
 from resources.native_traffic import PHYSICAL_ORDER, RECORD, _layout, read_groups
-from resources.traffic_waves import (
-    TRAM_TYPE, _event_block, _used_ranges, read_waves, vehicle_record_offsets,
+from resources.traffic_waves import (  # noqa: F401 (HEADER_MODELS, header_models: used by importers)
+    HEADER_COUNT, HEADER_FLAGS, HEADER_MODELS, TRAM_MODEL, TRAM_SLOT, TRAM_TYPE, _event_block, _used_ranges,
+    header_models, read_waves, vehicle_record_offsets,
 )
 
 MAX_MODELS = 12              # model slots the game allocates (manager +0x343f0, table +0x34390)
 MODEL_SLOT_BYTES = 0x40000   # size of each slot buffer; the largest model file is 260,096 bytes
-# (flag bit at block +0xB5, offset of the model ID in the block header)
-HEADER_MODELS = ((0x01, 0x00), (0x02, 0x08), (0x04, 0x10), (0x08, 0x18), (0x10, 0x20))
 
 # Models observed in each group across the 100 USA Crash events.
 CANDIDATES = (
@@ -86,22 +92,9 @@ def model_file(root, model: str):
 
 
 def tram_models(schedule) -> tuple[str, ...]:
-    """Trams the event's waves use; the game adds them to its model table too."""
+    """Models the event's waves schedule as trams (type 8); each original one is a header model."""
     return tuple(sorted({v.model for w in schedule.waves for l in w.lanes for v in l.vehicles
                          if v.kind == TRAM_TYPE}))
-
-
-def header_models(bgd: bytes, event_offset: int) -> tuple[str, ...]:
-    """Special models the event header adds to the model slots (trams and other TSPC vehicles)."""
-    block = _event_block(bgd, event_offset)
-    flags = block.u8(0xB5)
-    names = []
-    for bit, offset in HEADER_MODELS:
-        identifier = block.u64(offset)
-        if flags & bit and identifier:
-            model = classify_model(identifier)
-            names.append(model["asset_id"] if model["verified"] else f"0x{identifier:016X}")
-    return tuple(names)
 
 
 def extra_models(bgd: bytes, event_offset: int, schedule=None) -> tuple[str, ...]:
@@ -135,12 +128,17 @@ def budget(groups, extra=(), root=None) -> dict:
 
 
 def can_add(groups, model: str, extra=(), root=None) -> str | None:
-    """None when ``model`` can be added to the event, otherwise the reason it cannot."""
-    try:
-        group_of(model)
-    except ValueError as error:
-        return str(error)
-    if any(model in names for names in groups):
+    """None when ``model`` can be added to the event, otherwise the reason it cannot.
+
+    ``model`` belongs to one of the six groups (``CANDIDATES``) or is the tram
+    (``TRAM_MODEL``), which the event header loads.
+    """
+    if model != TRAM_MODEL:
+        try:
+            group_of(model)
+        except ValueError as error:
+            return str(error)
+    if any(model in names for names in groups) or model in extra:
         return f"{model} is already loaded by this event."
     room = budget(groups, extra)
     if room["models"] + 1 > MAX_MODELS:
@@ -163,8 +161,9 @@ def add_models(bgd: bytes, event_offset: int, models, *, extra=None) -> bytes:
 
     Each model joins the group it belongs to (``CANDIDATES``). The six group
     arrays are rewritten, contiguous and in their physical order, into the zero
-    tail of the event block; nothing else in the block changes. The header models
-    and trams of the event are always counted (``extra`` adds to them).
+    tail of the event block; nothing else in the block changes. The tram
+    (``TRAM_MODEL``) goes to the event header instead (``add_tram``). The header
+    models and trams of the event are always counted (``extra`` adds to them).
     """
     models = list(models)
     if not models:
@@ -177,7 +176,18 @@ def add_models(bgd: bytes, event_offset: int, models, *, extra=None) -> bytes:
         reason = can_add(groups, model, loaded)
         if reason:
             raise ValueError(reason)
-        groups[group_of(model)].append(model)
+        if model == TRAM_MODEL:
+            loaded.append(model)
+        else:
+            groups[group_of(model)].append(model)
+    result = add_tram(bgd, event_offset) if TRAM_MODEL in models else bytes(bgd)
+    if all(model == TRAM_MODEL for model in models):
+        return result
+    return _write_groups(result, event_offset, layout, groups)
+
+
+def _write_groups(bgd: bytes, event_offset: int, layout, groups) -> bytes:
+    """The six group arrays rewritten with ``groups`` into the zero tail of the event block."""
     block = _event_block(bgd, event_offset)
     scripted, other = _used_ranges(block)
     last_used = max(stop for _start, stop in scripted + other)
@@ -202,6 +212,43 @@ def add_models(bgd: bytes, event_offset: int, models, *, extra=None) -> bytes:
         raise ValueError("Re-reading the enlarged model groups did not match the request.")
     if read_waves(result, event_offset).waves != read_waves(bgd, event_offset).waves:
         raise ValueError("Adding a model must not change the waves.")
+    return result
+
+
+def add_tram(bgd: bytes, event_offset: int) -> bytes:
+    """Return a copy of the track file whose event header also loads the tram (``TRAM_MODEL``).
+
+    The tram takes the header slot every original event keeps it in (``TRAM_SLOT``): its
+    model ID at +0x10, bit 0x04 of the flags at +0xB5 and one more in the count at +0xB6.
+    Nothing else changes. ``add_models`` checks the 12 model slots first.
+    """
+    bit, offset = TRAM_SLOT
+    block = _event_block(bgd, event_offset)
+    before = header_models(bgd, event_offset)
+    if TRAM_MODEL in before:
+        raise ValueError(f"The tram ({TRAM_MODEL}) is already loaded by this event.")
+    flags, count = block.u8(HEADER_FLAGS), block.u8(HEADER_COUNT)
+    if flags & bit or block.u64(offset):
+        raise ValueError("The tram's slot in the event header holds another model.")
+    if count != len(before):
+        raise ValueError("The event header counts a different number of models than it loads.")
+    result = bytearray(bgd)
+    changed = range(event_offset + offset, event_offset + offset + 8)
+    struct.pack_into("<Q", result, event_offset + offset, encode_identifier(TRAM_MODEL))
+    result[event_offset + HEADER_FLAGS] = flags | bit
+    result[event_offset + HEADER_COUNT] = count + 1
+    result = bytes(result)
+    after = header_models(result, event_offset)
+    if sorted(after) != sorted(before + (TRAM_MODEL,)) or result[event_offset + HEADER_COUNT] != len(after):
+        raise ValueError("Re-reading the event header did not show the tram.")
+    if (read_groups(result, event_offset) != read_groups(bgd, event_offset)
+            or read_waves(result, event_offset).waves != read_waves(bgd, event_offset).waves):
+        raise ValueError("Adding the tram must not change the model lists or the waves.")
+    restored = bytearray(result)
+    for position in (*changed, event_offset + HEADER_FLAGS, event_offset + HEADER_COUNT):
+        restored[position] = bgd[position]
+    if bytes(restored) != bytes(bgd):
+        raise ValueError("Adding the tram changed bytes outside the event header.")
     return result
 
 

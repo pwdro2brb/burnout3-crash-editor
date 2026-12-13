@@ -53,8 +53,20 @@ GROUP_TYPES = {0: 1, 1: 2, 2: 5, 3: 3, 4: 4}
 TRUCK_TYPE = 4
 TRAILER_GROUP = 5
 TRAM_TYPE = 8
-TRAM_GROUP = -1  # marker in WaveSchedule.models for trams the event already schedules
+TRAM_GROUP = -1  # marker in WaveSchedule.models for the tram (loaded by the event header)
 TYPE_NAMES = {1: "car", 2: "van", 3: "van (type 3)", 4: "truck + trailer", 5: "bus", 8: "tram"}
+# Special models (PVEH/TSPC) of the event header: (flag bit at block +0xB5, offset of the model ID).
+# The game loads each one whose bit is set; +0xB6 counts them (docs/trams-and-trains.md).
+HEADER_MODELS = ((0x01, 0x00), (0x02, 0x08), (0x04, 0x10), (0x08, 0x18), (0x10, 0x20))
+HEADER_FLAGS = 0xB5
+HEADER_COUNT = 0xB6
+# The street tram is the one special model the waves can use: it drives along the roads and
+# crashes like traffic. Every event that loads it keeps it in the slot of bit 0x04, the slot the
+# game's race traffic turns into type-8 vehicles. The trains (TSPCCAR1, 2 and 6) run on rails
+# outside the playable area; on a road lane a play test found them a ghost or a rigid obstacle
+# that does not move and scores nothing, so they are not offered.
+TRAM_MODEL = "TSPCCAR3"
+TRAM_SLOT = (0x04, 0x10)
 
 
 @dataclass(frozen=True)
@@ -271,9 +283,25 @@ def _event_block(bgd: bytes, event_offset: int) -> _Block:
     return _Block(bytes(bgd[event_offset:event_offset + size]), size)
 
 
+def header_models(bgd: bytes, event_offset: int) -> tuple[str, ...]:
+    """Special models the event header adds to the model slots (the tram, the trains)."""
+    block = _event_block(bgd, event_offset)
+    flags = block.u8(HEADER_FLAGS)
+    names = []
+    for bit, offset in HEADER_MODELS:
+        identifier = block.u64(offset)
+        if flags & bit and identifier:
+            model = classify_model(identifier)
+            names.append(model["asset_id"] if model["verified"] else f"0x{identifier:016X}")
+    return tuple(names)
+
+
 def _event_models(bgd: bytes, event_offset: int) -> dict:
     groups = read_groups(bgd, event_offset)
-    return {name: index for index, names in enumerate(groups) for name in names}
+    models = {name: index for index, names in enumerate(groups) for name in names}
+    if TRAM_MODEL in header_models(bgd, event_offset):
+        models.setdefault(TRAM_MODEL, TRAM_GROUP)
+    return models
 
 
 def read_waves(bgd: bytes, event_offset: int) -> WaveSchedule:
@@ -383,7 +411,8 @@ def _check_vehicle(schedule: WaveSchedule, vehicle: WaveVehicle, number: int) ->
             encode_identifier(name)
     if vehicle.kind == TRAM_TYPE:
         if vehicle.trailer is not None or models.get(vehicle.model) != TRAM_GROUP:
-            raise ValueError(f"Wave {number}: only trams this event already uses can be scheduled.")
+            raise ValueError(f"Wave {number}: {vehicle.model} is not loaded by this event as a tram "
+                             f"(add the tram, {TRAM_MODEL}, to the event's models).")
     else:
         group = models.get(vehicle.model)
         if group is None or GROUP_TYPES.get(group) != vehicle.kind:

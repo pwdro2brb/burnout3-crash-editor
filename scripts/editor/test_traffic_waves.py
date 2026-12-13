@@ -171,6 +171,38 @@ class TrafficWaveTests(unittest.TestCase):
             with self.subTest(name), self.assertRaises(ValueError):
                 tw.write_waves(self.bgd, EVENT, replace(s, waves=waves))
 
+    def test_the_tram_of_the_event_header_can_drive_in_any_wave(self):
+        """A wave vehicle can be a tram (type 8) once the header loads the tram; a train cannot."""
+        def with_header(model, bit, offset):
+            data = bytearray(self.bgd)
+            data[EVENT + tw.HEADER_FLAGS] |= bit
+            data[EVENT + tw.HEADER_COUNT] += 1
+            struct.pack_into("<Q", data, EVENT + offset, encode_identifier(model))
+            return bytes(data)
+
+        def with_second_vehicle(model):
+            lane = self.schedule.waves[0].lanes[0]
+            vehicle = replace(lane.vehicles[1], model=model, kind=tw.TRAM_TYPE)
+            first = replace(self.schedule.waves[0], lanes=(replace(
+                lane, vehicles=(lane.vehicles[0], vehicle) + lane.vehicles[2:]),) + self.schedule.waves[0].lanes[1:])
+            return (first,) + self.schedule.waves[1:]
+
+        trams = with_second_vehicle(tw.TRAM_MODEL)
+        loaded = with_header(tw.TRAM_MODEL, *tw.TRAM_SLOT)
+        schedule = tw.read_waves(loaded, EVENT)
+        self.assertEqual(schedule.models[tw.TRAM_MODEL], tw.TRAM_GROUP)
+        self.assertEqual(tw.vehicle_type_for(schedule, tw.TRAM_MODEL), tw.TRAM_TYPE)
+        self.assertIn(tw.TRAM_MODEL, tw.loaded_models(schedule)["vehicles"])
+        written = tw.write_waves(loaded, EVENT, replace(schedule, waves=trams))
+        self.assertEqual(tw.read_waves(written, EVENT).waves, trams)
+        train = with_header("TSPCCAR1", 0x02, 0x08)
+        for data, waves in ((self.bgd, trams), (train, trams), (train, with_second_vehicle("TSPCCAR1"))):
+            base = tw.read_waves(data, EVENT)
+            self.assertNotIn(tw.TRAM_MODEL, base.models)
+            with self.subTest(header=tw.read_waves(data, EVENT).models.keys()), \
+                    self.assertRaisesRegex(ValueError, "not loaded by this event as a tram"):
+                tw.write_waves(data, EVENT, replace(base, waves=waves))
+
     def test_reports_missing_space_without_partial_output(self):
         lane = self.schedule.waves[0].lanes[0]
         many = tuple(replace(lane.vehicles[2], time=1.0 + i) for i in range(200))

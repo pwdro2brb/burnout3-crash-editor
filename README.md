@@ -37,7 +37,7 @@ The same program makes levels too: see [Quick start](#quick-start).
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| **Events on the disc** (button **Waves & models (disc)…**) | Browse the 100 Crash events and edit them: the **traffic waves** (when and where every vehicle appears, lane speeds, a timeline, a zoomable map and "add several" with a preview), **replace or add traffic models from other events** (a tuk-tuk in Grand Slam, a minibus…), the medal goals and the Crashbreaker wreck count. Then build a new ISO (with a progress window). | The extracted game folder (and the ISO to build a copy). The emulator can be closed. |
+| **Events on the disc** (button **Waves & models (disc)…**) | Browse the 100 Crash events and edit them: the **traffic waves** (when and where every vehicle appears, lane speeds, a timeline, a zoomable map and "add several" with a preview), **replace or add traffic models from other events** (a tuk-tuk in Grand Slam, a minibus…), **trams** in any level with a free model slot, the medal goals and the Crashbreaker wreck count. Then build a new ISO (with a progress window). | The extracted game folder (and the ISO to build a copy). The emulator can be closed. |
 | **`scripts/waves.py`**, **`scripts/models.py`** | The same wave editing (shareable `.waves.json` files) and model replacement from the command line. | The extracted game folder. |
 | **Level patches** (buttons **Open ISO…** and **Level patches…**, `scripts/patches.py`) | Share edited levels as small `.b3patch` files instead of ISOs, put several in one ISO, and keep editing an ISO the editor built. | The original ISO. |
 | **Current-event editor** | Live edits of the event running in PCSX2: list vehicles, move them across the lane, add batches of cars or trucks **behind one or many vehicles at once** (including far and oncoming traffic that has no physics yet), change their speed, save and repeat scenes. | PCSX2 1.7.2521 with PINE enabled. |
@@ -54,7 +54,10 @@ many levels start with a big group of cars and get a smaller batch a few seconds
 Each event loads at most 12 traffic models, listed in six groups (cars, big cars and
 vans, buses, type-3 vans, truck cabs, trailers). The model files are global
 (`PVEH/COMP`, `PVEH/HEVY`), so a model used by any event can replace one of the same
-group in another event; see [model replacement](docs/model-replacement.md).
+group in another event; see [model replacement](docs/model-replacement.md). The tram
+(`TSPCCAR3`) can be added to any event with a free slot, and then any wave vehicle can be
+a tram; the trains run outside the playable area and are not offered (see
+[trams and trains](docs/trams-and-trains.md)).
 
 Read [docs/traffic-waves.md](docs/traffic-waves.md) for the full explanation, the data
 format and the evidence behind it.
@@ -179,6 +182,7 @@ when you get close. Live edits are lost when the event restarts; save a scene in
 | Why the game has 100 Crash levels and no 101st | [level-limit.md](docs/level-limit.md) |
 | Other releases of the game and other emulator versions | [other-versions.md](docs/other-versions.md) |
 | Using models from other events (and why not garage cars) | [model-replacement.md](docs/model-replacement.md) |
+| Trams in any level, and why the trains are not offered | [trams-and-trains.md](docs/trams-and-trains.md) |
 | Live editor: first use | [editor-quickstart.md](docs/editor-quickstart.md) |
 | Live editor: status, catalogue and evidence | [editor-status.md](docs/editor-status.md) |
 | Scene projects and slots | [custom-event-projects.md](docs/custom-event-projects.md), [slots-and-mixed-traffic.md](docs/slots-and-mixed-traffic.md) |
