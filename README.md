@@ -20,6 +20,7 @@ with or endorsed by Electronic Arts or Criterion Games.
 | --- | --- | --- |
 | **Events on the disc** (button **Waves & models (disc)…**) | Browse the 100 Crash events and edit them: the **traffic waves** (when and where every vehicle appears, lane speeds, a timeline, a zoomable map and "add several" with a preview), **replace or add traffic models from other events** (a tuk-tuk in Grand Slam, a minibus…), the medal goals and the Crashbreaker wreck count. Then build a new ISO (with a progress window). | The extracted game folder (and the ISO to build a copy). The emulator can be closed. |
 | **`scripts/waves.py`**, **`scripts/models.py`** | The same wave editing (shareable `.waves.json` files) and model replacement from the command line. | The extracted game folder. |
+| **Level patches** (buttons **Open ISO…** and **Level patches…**, `scripts/patches.py`) | Share edited levels as small `.b3patch` files instead of ISOs, put several in one ISO, and keep editing an ISO the editor built. | The original ISO. |
 | **Current-event editor** | Live edits of the event running in PCSX2: list vehicles, move them across the lane, add batches of cars or trucks **behind one or many vehicles at once** (including far and oncoming traffic that has no physics yet), change their speed, save and repeat scenes. | PCSX2 1.7.2521 with PINE enabled. |
 
 ### How Crash traffic works
@@ -51,7 +52,8 @@ format and the evidence behind it.
 - Optional, for research only: Ghidra with the Emotion Engine Reloaded extension
   (`r5900:LE:32:default`). The research used Ghidra 12.2, JDK 25 and extension v2.1.39.
 
-Other game regions, versions or emulator builds need their own validation.
+Other game regions, versions or emulator builds need their own validation: see
+[other versions](docs/other-versions.md).
 
 ## Quick start
 
@@ -99,9 +101,24 @@ python -B scripts/editor/run_editor.py
    NOT VALIDATED. In the waves tab, **Duplicate**, **Copy**
    and **Paste** copy a wave within an event or to another event of the same track.
 4. Click **Build ISO copy…**, choose the original ISO and a new file name. If you edited
-   several events, one ISO can hold all of them.
+   several events, one ISO can hold all of them. Next to the ISO it writes a
+   [level patch](docs/level-patches.md) (`.b3patch`, a few kilobytes) with only your
+   changes: share that instead of the ISO.
 5. Boot the **new ISO** in PCSX2 and enter the event from the game menu. A savestate made
    with the original ISO brings back the old event data, so don't load one to test.
+6. To keep editing that ISO later, click **Open ISO…** and choose it: the editor copies the
+   files it reads from the ISO, and the next **Build ISO copy** starts from it.
+
+### Share levels
+
+Send the `.b3patch` files instead of ISOs. **Level patches… → Build an ISO from patches**
+makes one ISO from the original and any number of patches that change different levels;
+**Make a patch from an edited ISO** turns an ISO built earlier into a patch. A patch written
+for an ISO built from an opened edited ISO holds only the new edits: send it with that
+ISO's patches, or make one patch of the new ISO with **Make a patch from an edited ISO**.
+From the command line: `python scripts/patches.py info|make|build` ([level patches](docs/level-patches.md)).
+The game holds 100 Crash levels and no more ([why](docs/level-limit.md)), but any of them
+can be remade.
 
 ### Same thing from the command line
 
@@ -137,6 +154,9 @@ when you get close. Live edits are lost when the event restarts; save a scene in
 | --- | --- |
 | How Crash traffic is scheduled and how to edit it | [traffic-waves.md](docs/traffic-waves.md) |
 | Editing events on the disc (goals, Crashbreaker, models, ISO export) | [native-crash-events.md](docs/native-crash-events.md) |
+| Sharing levels as patches, opening an edited ISO | [level-patches.md](docs/level-patches.md) |
+| Why the game has 100 Crash levels and no 101st | [level-limit.md](docs/level-limit.md) |
+| Other releases of the game and other emulator versions | [other-versions.md](docs/other-versions.md) |
 | Using models from other events (and why not garage cars) | [model-replacement.md](docs/model-replacement.md) |
 | Live editor: first use | [editor-quickstart.md](docs/editor-quickstart.md) |
 | Live editor: status, catalogue and evidence | [editor-status.md](docs/editor-status.md) |
@@ -159,6 +179,8 @@ config.example.json        Template for local paths (copy to config.local.json)
 scripts/
   waves.py                 Command-line traffic-wave tool
   models.py                Command-line model replacement tool
+  patches.py               Level patches: make, check and build ISOs from .b3patch files
+  disc_report.py           A disc's serial, CRC and file hashes, to compare game releases
   common.py                Shared path/config handling for the research scripts
   editor/                  Tkinter editor, PINE client, live-session profile and tests
   resources/               Readers/writers for the game files (events, paths, waves, ISO)

@@ -14,7 +14,7 @@ from tkinter import filedialog, messagebox, ttk
 from editor import theme
 from editor.catalog import traffic_catalog
 from editor.start_tab import StartTab
-from resources import track_transfer as tt
+from resources import iso_folder, level_patch, track_transfer as tt
 from resources.crash_events import bgd_path, load_crash_events
 from resources.event_places import level_numbers, places, start_transform
 from resources.model_swap import (
@@ -99,8 +99,12 @@ class NativeEventsWindow(tk.Toplevel):
             row=0, column=2, sticky="w", padx=(16, 0))
         ttk.Button(bar, text="Open game folder…", style="Header.TButton",
                    command=self.choose_folder).grid(row=0, column=3, padx=(6, 0))
+        ttk.Button(bar, text="Open ISO…", style="Header.TButton",
+                   command=self.choose_iso).grid(row=0, column=4, padx=(6, 0))
+        ttk.Button(bar, text="Level patches…", style="Header.TButton",
+                   command=self.level_patches).grid(row=0, column=5, padx=(6, 0))
         ttk.Button(bar, text="Find session event", style="Header.TButton",
-                   command=self.locate).grid(row=0, column=4, padx=(6, 0))
+                   command=self.locate).grid(row=0, column=6, padx=(6, 0))
         pane = ttk.Panedwindow(self, orient="horizontal")
         pane.grid(row=1, column=0, sticky="nsew", padx=12, pady=12)
         left = theme.card(pane, padding=10)
@@ -1779,6 +1783,129 @@ class NativeEventsWindow(tk.Toplevel):
         if selected:
             self.open_game(Path(selected))
 
+    def choose_iso(self):
+        """Open an ISO, the original or one the editor built: the files the editor reads are copied from
+        it into a folder of its own (resources/iso_folder.py) and that folder opens. Build ISO copy then
+        offers the same ISO as the source, so the new edits go on top of the ones it holds."""
+        if self.job is not None:
+            return
+        selected = filedialog.askopenfilename(parent=self, title="Burnout 3 USA ISO to edit (the original or "
+                                              "an edited copy)", filetypes=[("ISO", "*.iso")])
+        if not selected:
+            return
+        iso = Path(selected)
+        try:
+            folder = opened_folder(iso)
+        except ValueError as exc:
+            self.status.set(str(exc))
+            return
+        self.progress_state = None
+
+        def progress(stage, done, total):
+            self.progress_state = (stage, done, total)
+
+        def poll():
+            if self.job is None:
+                return
+            if self.progress_state:
+                _stage, done, total = self.progress_state
+                self.status.set(f"Copying the files the editor reads from {iso.name}: "
+                                f"{done / 2**20:,.0f} of {total / 2**20:,.0f} MB")
+            self.after(250, poll)
+
+        self.run(f"Copying the files the editor reads from {iso.name}…",
+                 lambda: iso_folder.extract(iso, folder, progress), self.open_game)
+        self.after(250, poll)
+
+    def level_patches(self):
+        """Make a level patch from an edited ISO, or build an ISO from patches (resources/level_patch.py)."""
+        if self.job is None:
+            PatchesDialog(self)
+
+    def make_patch(self):
+        """A level patch with what an edited ISO (made by any version of the editor) changed."""
+        if self.job is not None:
+            return
+        original = filedialog.askopenfilename(parent=self, title="The original ISO (unmodified)",
+                                              filetypes=[("ISO", "*.iso")])
+        if not original:
+            return
+        edited = filedialog.askopenfilename(parent=self, title="The edited ISO", initialdir=str(Path(original).parent),
+                                            filetypes=[("ISO", "*.iso")])
+        if not edited:
+            return
+        edited = Path(edited)
+        dest = filedialog.asksaveasfilename(parent=self, title="Save the level patch", initialdir=str(edited.parent),
+                                            initialfile=edited.stem + level_patch.SUFFIX,
+                                            defaultextension=level_patch.SUFFIX,
+                                            filetypes=[("Level patch", "*" + level_patch.SUFFIX)])
+        if not dest:
+            return
+        dialog = ProgressDialog(self, edited.name, True, heading="Making a level patch")
+        self.progress_state = None
+
+        def progress(stage, done, total):
+            self.progress_state = (stage, done, total)
+
+        def work():
+            patch = level_patch.patch_from_isos(Path(original), edited, edited.stem, progress=progress)
+            return level_patch.save_patch(patch, Path(dest)), patch
+
+        def done(result):
+            path, patch = result
+            self.status.set(f"Level patch written and read back: {path}")
+            dialog.finish(path, "Done: the level patch is written and read back.",
+                          f"It changes:\n{level_patch.describe(patch)}\n\n{path.stat().st_size:,} bytes. Share it "
+                          "instead of the ISO: Level patches > Build an ISO from patches makes the ISO from it "
+                          "and the original ISO.")
+
+        dialog.follow(lambda: self.progress_state, lambda: self.job is not None)
+        self.run("Comparing the two ISOs…", work, done, lambda _exc: dialog.close())
+
+    def build_from_patches(self):
+        """One ISO from the original and one or more level patches (refused if two change the same level)."""
+        if self.job is not None:
+            return
+        files = filedialog.askopenfilenames(parent=self, title="Level patches to put in one ISO",
+                                            filetypes=[("Level patch", "*" + level_patch.SUFFIX)])
+        if not files:
+            return
+        try:
+            patches = [level_patch.load_patch(Path(name)) for name in files]
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Level patches", str(exc), parent=self)
+            return
+        original = filedialog.askopenfilename(parent=self, title="The original ISO (unmodified)",
+                                              filetypes=[("ISO", "*.iso")])
+        if not original:
+            return
+        name = patches[0].title if len(patches) == 1 else f"{len(patches)} level patches"
+        if any(item.get("moved_to_track") for patch in patches for item in patch.levels) and \
+                "NOT VALIDATED" not in name:
+            name += " (NOT VALIDATED)"   # ASSUMPTION A-0001 (track_transfer.py)
+        dest = filedialog.asksaveasfilename(parent=self, title="Choose a new ISO file",
+                                            initialdir=str(Path(original).parent), initialfile=name + ".iso",
+                                            defaultextension=".iso", filetypes=[("ISO", "*.iso")])
+        if not dest:
+            return
+        dialog = ProgressDialog(self, f"{len(patches)} level patch(es)", True)
+        self.progress_state = None
+
+        def progress(stage, done, total):
+            self.progress_state = (stage, done, total)
+
+        def done(result):
+            lines = "\n".join(f"{item['level']}. {item['title']}"
+                              + (f" (moved to {item['moved_to_track']}, NOT VALIDATED)"
+                                 if item.get("moved_to_track") else "") for item in result["levels"])
+            self.status.set(f"Verified copy at {dest}")
+            dialog.finish(dest, note=f"Levels changed in this ISO:\n{lines}\n\n{PLAY_NOTE}")
+
+        dialog.follow(lambda: self.progress_state, lambda: self.job is not None)
+        self.run("Building the ISO from the patches…",
+                 lambda: level_patch.build_iso(Path(original), patches, Path(dest), progress), done,
+                 lambda _exc: dialog.close())
+
     def open_game(self, folder):
         def read(folder):
             events = load_crash_events(folder)
@@ -2145,8 +2272,11 @@ class NativeEventsWindow(tk.Toplevel):
                             "and pickups first.")
             return
         if to_iso:
+            known = iso_folder.source_iso(game)   # the ISO an "Open ISO…" folder was copied from
             source = filedialog.askopenfilename(parent=self, title="Select the ISO that matches the extraction",
-                                                initialdir=game.parent, filetypes=[("ISO", "*.iso")])
+                                                initialdir=known.parent if known else game.parent,
+                                                initialfile=known.name if known else "",
+                                                filetypes=[("ISO", "*.iso")])
             if not source:
                 return
             name = event.title.strip() if len(jobs) == 1 else f"{len(jobs)} events"
@@ -2162,6 +2292,7 @@ class NativeEventsWindow(tk.Toplevel):
         titles = ", ".join(e.title.strip() for e, _d, _p in jobs)
         dialog = ProgressDialog(self, titles, to_iso) if to_iso else None
         self.progress_state = None
+        self.patch_note = None
 
         def progress(stage, done, total):
             self.progress_state = (stage, done, total)
@@ -2174,13 +2305,14 @@ class NativeEventsWindow(tk.Toplevel):
                 changes = prepare_many(game, [(e, p[0], p[1], p[2]) for e, _d, p in jobs])
             if to_iso:
                 export_iso(Path(source), Path(dest), changes, progress=progress)
+                self.patch_note = write_patch(game, changes, Path(dest))
                 return Path(dest)
             return export_resources(game, Path(dest), event if len(jobs) == 1 else [e for e, _d, _p in jobs], changes)
 
         def saved(path):
             for exported_event, draft, _plan in jobs:
                 self.exported[exported_event.key] = draft
-            self.status.set(f"{titles} · verified copy at {path}")
+            self.status.set(f"{titles} · verified copy at {path}" + (f" · {self.patch_note}" if self.patch_note else ""))
             if dialog is not None:
                 dialog.finish(path)
             else:
@@ -2200,11 +2332,11 @@ class ProgressDialog(tk.Toplevel):
     """Shows the ISO copy being written and read back, then how to test it."""
 
     STAGES = {"checking": "Checking the original ISO…", "copying": "Writing the new ISO…",
-              "verifying": "Verifying the copy on disk…"}
+              "verifying": "Verifying the copy on disk…", "comparing": "Comparing the two ISOs…"}
 
-    def __init__(self, parent, title, to_iso):
+    def __init__(self, parent, title, to_iso, heading="Building the ISO copy"):
         super().__init__(parent)
-        self.title("Building the ISO copy")
+        self.title(heading)
         self.configure(background=theme.PALETTE["surface"])
         self.resizable(False, False)
         self.transient(parent)
@@ -2240,14 +2372,14 @@ class ProgressDialog(tk.Toplevel):
                 self.after(150, tick)
         self.after(150, tick)
 
-    def finish(self, path):
+    def finish(self, path, done="Done: the new ISO is written and verified.", note=None):
         if not self.winfo_exists():
             return
         self.path = Path(path)
         self.bar.configure(value=100)
-        self.stage.set("Done: the new ISO is written and verified.")
+        self.stage.set(done)
         self.detail.set(str(path))
-        self.note.configure(text=PLAY_NOTE)
+        self.note.configure(text=PLAY_NOTE if note is None else note)
         ttk.Button(self.buttons, text="Open folder", command=self.open_folder).pack(side="left")
         ttk.Button(self.buttons, text="Close", style="Accent.TButton", command=self.close).pack(side="right")
 
@@ -2261,6 +2393,72 @@ class ProgressDialog(tk.Toplevel):
     def close(self):
         if self.winfo_exists():
             self.destroy()
+
+
+class PatchesDialog(tk.Toplevel):
+    """What a level patch is, and its two actions."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.title("Level patches")
+        self.configure(background=theme.PALETTE["surface"])
+        self.resizable(False, False)
+        self.transient(parent)
+        body = ttk.Frame(self, style="Card.TFrame", padding=18)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text="Level patches", style="Section.TLabel").pack(anchor="w")
+        ttk.Label(body, text=PATCH_NOTE, style="Card.TLabel", wraplength=480, justify="left").pack(
+            anchor="w", pady=(8, 12))
+        row = ttk.Frame(body, style="Card.TFrame")
+        row.pack(fill="x")
+        ttk.Button(row, text="Make a patch from an edited ISO…",
+                   command=lambda: self.choose(parent.make_patch)).pack(side="left")
+        ttk.Button(row, text="Build an ISO from patches…", style="Accent.TButton",
+                   command=lambda: self.choose(parent.build_from_patches)).pack(side="right", padx=(12, 0))
+
+    def choose(self, action):
+        self.destroy()
+        action()
+
+
+PATCH_NOTE = ("A level patch (.b3patch) holds only what an edit changed: a few kilobytes instead of a "
+              "2.87 GB ISO, and no unchanged byte of the game. Build ISO copy writes one next to every ISO "
+              "it builds, and one can be made from any edited ISO, also from earlier versions of the editor.\n\n"
+              "To share levels, send the patches: anyone with the original USA ISO builds the edited copy "
+              "from them. Several patches go into one ISO when they change different levels.")
+OPENED_ISOS = Path(__file__).resolve().parents[2] / "outputs" / "opened ISOs"
+
+
+def opened_folder(iso: Path) -> Path:
+    """The folder for the files copied from ``iso``: one made from the same, unchanged ISO, else a new one."""
+    for number in range(1, 100):
+        folder = OPENED_ISOS / (iso.stem if number == 1 else f"{iso.stem} ({number})")
+        known = iso_folder.source_iso(folder)
+        if known is not None and known == Path(iso).resolve():
+            return folder
+        if not folder.exists() or not any(folder.iterdir()):
+            return folder
+    raise ValueError("Too many folders for this ISO in outputs/opened ISOs: remove old ones.")
+
+
+def write_patch(game, changes, iso: Path) -> str:
+    """Write <ISO name>.b3patch next to an ISO the editor built (resources/level_patch.py). Returns a
+    note for the status line; when it fails only the patch is left out."""
+    try:
+        game = Path(game)
+        originals = {rel: before for rel, (before, _after) in changes.items()}
+        for rel in level_patch.CONTEXT:
+            if rel not in originals and (game / rel).is_file():
+                originals[rel] = (game / rel).read_bytes()
+        notes = f"Made by Build ISO copy with {iso.name}."
+        base = iso_folder.source_iso(game)
+        if base is not None:
+            notes += f" Made on top of {base.name}: list the patches of that ISO before this one."
+        patch = level_patch.make_patch(originals, {rel: after for rel, (_before, after) in changes.items()},
+                                       iso.stem, notes=notes)
+        return "level patch " + level_patch.save_patch(patch, iso.with_suffix(level_patch.SUFFIX)).name
+    except (OSError, ValueError) as exc:
+        return f"no level patch ({exc})"
 
 
 def _set(entry, text):
