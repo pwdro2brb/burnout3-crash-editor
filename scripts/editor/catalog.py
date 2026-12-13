@@ -49,12 +49,13 @@ _ROWS = (
     ("HEVYCAR33", 1925, "van", "Van"),
     ("HEVYCAR34", 1926, "motorhome", "Motorhome"),
     ("HEVYCAR35", 1927, "van", "Van"),
-    ("TSPCCAR1", 1928, "tram", "Tram"),
-    ("TSPCCAR2", 1928, "tram", "Tram"),
+    # The special vehicles (docs/trams-and-trains.md): only the tram drives on the roads.
+    ("TSPCCAR1", 1928, "train", "Elevated train (US)"),
+    ("TSPCCAR2", 1928, "train", "Elevated train (Asia)"),
     ("TSPCCAR3", 1928, "tram", "Tram"),
-    ("TSPCCAR4", 1928, "tram", "Tram"),
-    ("TSPCCAR5", 1928, "tram", "Tram"),
-    ("TSPCCAR6", 1928, "tram", "Tram"),
+    ("TSPCCAR4", 1928, "special", "Special vehicle (unused)"),
+    ("TSPCCAR5", 1928, "special", "Special vehicle (Asia)"),
+    ("TSPCCAR6", 1928, "train", "Train (Europe)"),
 )
 
 

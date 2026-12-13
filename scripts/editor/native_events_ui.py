@@ -19,8 +19,8 @@ from resources import iso_folder, level_patch, track_transfer as tt
 from resources.crash_events import bgd_path, load_crash_events
 from resources.event_places import level_numbers, places, start_transform
 from resources.model_swap import (
-    CANDIDATES, GROUP_LABELS, MAX_MODELS, MODEL_SLOT_BYTES, add_models, budget, can_add, candidates_for,
-    extra_models, group_of, rename_schedule, replace_models, tram_models,
+    CANDIDATES, GROUP_LABELS, MAX_MODELS, MODEL_SLOT_BYTES, TRAM_MODEL, add_models, budget, can_add,
+    candidates_for, extra_models, group_of, header_models, rename_schedule, replace_models, tram_models,
 )
 from resources.native_edit import export_resources, prepare_changes, prepare_many
 from resources.native_iso import export_iso
@@ -177,7 +177,8 @@ class NativeEventsWindow(tk.Toplevel):
         ttk.Label(edit, style="CardMuted.TLabel", wraplength=760, justify="left",
                   text="The game loads these traffic models for the event (12 at most). Replace one with a "
                        "model that other events use in the same group, or add one: the waves can then use "
-                       "it, and so can the live editor once you play the edited ISO.").grid(
+                       "it, and so can the live editor once you play the edited ISO. The tram (TSPCCAR3) "
+                       "goes to the event header; the waves can then make any vehicle a tram.").grid(
             row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
         self.models = ttk.Treeview(edit, columns=("group", "slot", "model", "type", "note"),
                                    show="headings", selectmode="extended", height=9)
@@ -251,13 +252,30 @@ class NativeEventsWindow(tk.Toplevel):
             "The export refuses it." if big else "")
 
     def _trams(self):
-        """Models that use a slot besides the six lists: header models (trams, TSPC) and scheduled trams."""
+        """Models that use a slot besides the six lists: header models (the tram, trains), the tram
+        added here and scheduled trams."""
+        names = list(tram_models(self.schedule)) if self.schedule is not None else []
         if self.event is not None and self.track_bytes is not None:
             try:
-                return extra_models(self.track_bytes, self.event.event_offset, self.schedule)
+                names = list(extra_models(self.track_bytes, self.event.event_offset, self.schedule))
             except ValueError:
                 pass
-        return tram_models(self.schedule) if self.schedule is not None else ()
+        return tuple(names + [m for m in self.additions if m == TRAM_MODEL and m not in names])
+
+    def _header_models(self):
+        """The event header's special models in the draft: the original ones, then the added tram."""
+        names = []
+        if self.event is not None and self.track_bytes is not None:
+            try:
+                names = list(header_models(self.track_bytes, self.event.event_offset))
+            except ValueError:
+                pass
+        return tuple(names + [m for m in self.additions if m == TRAM_MODEL and m not in names])
+
+    def _model_row(self, row):
+        """Model of a row of the models list (\"group/index\", or \"h/index\" for the event header)."""
+        group, index = row.split("/")
+        return self._header_models()[int(index)] if group == "h" else self.orders[int(group)][int(index)]
 
     def _model_root(self):
         """The game folder when it holds the model files (sizes are checked), else None."""
@@ -284,6 +302,10 @@ class NativeEventsWindow(tk.Toplevel):
                     reason = can_add(self.orders, model, self._trams(), self._model_root())
                     options.append(f"{model} · {self.labels.get(model, '?')} · {GROUP_LABELS[group]}"
                                    + ("" if reason is None else " (cannot add)"))
+        if TRAM_MODEL not in self._trams():
+            reason = can_add(self.orders, TRAM_MODEL, self._trams(), self._model_root())
+            options.append(f"{TRAM_MODEL} · {self.labels.get(TRAM_MODEL, '?')} · Event header"
+                           + ("" if reason is None else " (cannot add)"))
         self.addition.configure(values=options)
         if self.addition.get() not in options:
             self.addition.set(next((o for o in options if not o.endswith("(cannot add)")), ""))
@@ -291,6 +313,10 @@ class NativeEventsWindow(tk.Toplevel):
     def model_selected(self):
         rows = self.models.selection()
         if not self.event or len(rows) != 1:
+            self.replacement.configure(values=())
+            self.replacement.set("")
+            return
+        if rows[0].startswith("h/"):
             self.replacement.configure(values=())
             self.replacement.set("")
             return
@@ -307,18 +333,21 @@ class NativeEventsWindow(tk.Toplevel):
         self.additions = tuple(additions)
         if self.schedule is not None and renames:
             self.schedule = rename_schedule(self.schedule, renames)
-        self._rebuild_draft()
+        self._rebuild_draft(models_changed=True)
         self.fill_waves()
         self.fill_models()
 
-    def _rebuild_draft(self):
-        """The track file as the export will write its model lists, used to check wave edits."""
+    def _rebuild_draft(self, models_changed=False):
+        """The track file as the export will write its model lists, used to check wave edits.
+
+        The waves then see the draft's models (``models_changed``: also when the last
+        replaced or added model was undone)."""
         if self.track_bytes is None or not self.event:
             self.track_draft = None
             return
         track = self.with_models(self.track_bytes, self.event.event_offset)
         self.track_draft = track
-        if self.schedule is not None and (self.swaps or self.additions):
+        if self.schedule is not None and (models_changed or self.swaps or self.additions):
             self.schedule = replace(self.schedule, models=read_waves(track, self.event.event_offset).models)
 
     def with_models(self, data, offset):
@@ -333,6 +362,10 @@ class NativeEventsWindow(tk.Toplevel):
         rows = self.models.selection()
         if not self.event or len(rows) != 1:
             self.status.set("Select one model row to replace.")
+            return
+        if rows[0].startswith("h/"):
+            self.status.set("The models of the event header cannot be replaced. The tram can be added "
+                            "(Add a model to the event) and an added tram removed.")
             return
         choice = self.replacement.get().split(" ")[0]
         group, index = map(int, rows[0].split("/"))
@@ -369,19 +402,28 @@ class NativeEventsWindow(tk.Toplevel):
         if not model:
             self.status.set("Choose a model to add.")
             return False
+        if model == TRAM_MODEL and self.event.track != self.events.get(self.event.key, self.event).track:
+            self.status.set("This level is moved to another track, and moving a level does not carry "
+                            "trams yet. Add the tram to a level on its own track.")
+            return False
         reason = can_add(self.orders, model, self._trams(), self._model_root())
         if reason:
             self.status.set(reason)
             return False
         orders = [list(names) for names in self.orders]
-        orders[group_of(model)].append(model)
+        if model != TRAM_MODEL:
+            orders[group_of(model)].append(model)
         try:
             self._set_models(orders, dict(self.swaps), self.additions + (model,))
         except ValueError as exc:
             self.status.set(str(exc))
             return False
-        self.status.set(f"{model} ({self.labels.get(model)}) added to the event's models. Use it in the waves; "
-                        "build an ISO copy to play it (experimental: needs a play test).")
+        if model == TRAM_MODEL:
+            self.status.set(f"The tram ({model}) is now loaded by the event header. In Traffic waves, give "
+                            f"a vehicle the model {model}: it becomes a tram. Build an ISO copy to play it.")
+        else:
+            self.status.set(f"{model} ({self.labels.get(model)}) added to the event's models. Use it in the "
+                            "waves; build an ISO copy to play it (experimental: needs a play test).")
         return True
 
     def remove_added_model(self):
@@ -389,8 +431,7 @@ class NativeEventsWindow(tk.Toplevel):
         if not self.event or len(rows) != 1:
             self.status.set("Select one added model.")
             return
-        group, index = map(int, rows[0].split("/"))
-        model = self.orders[group][index]
+        model = self._model_row(rows[0])
         if model not in self.additions:
             self.status.set("Only models added here can be removed; original models can be replaced.")
             return
@@ -400,7 +441,8 @@ class NativeEventsWindow(tk.Toplevel):
             self.status.set(f"Some wave vehicles use {model}. Change them first.")
             return
         orders = [list(names) for names in self.orders]
-        orders[group].remove(model)
+        if not rows[0].startswith("h/"):
+            orders[int(rows[0].split("/")[0])].remove(model)
         self._set_models(orders, dict(self.swaps), tuple(m for m in self.additions if m != model))
         self.status.set(f"{model} is no longer added to the event.")
 
@@ -669,6 +711,8 @@ class NativeEventsWindow(tk.Toplevel):
             for model in CANDIDATES[group]:
                 if model not in loaded:
                     options[f"{model} · {self.labels.get(model, '?')}{NOT_LOADED}"] = model
+        if TRAM_MODEL not in loaded:
+            options[f"{TRAM_MODEL} · {self.labels.get(TRAM_MODEL, '?')}{NOT_LOADED}"] = TRAM_MODEL
         return options
 
     def _trailer_options(self):
@@ -2146,6 +2190,13 @@ class NativeEventsWindow(tk.Toplevel):
                 self.models.insert("", "end", iid=f"{g}/{i}", tags=tag,
                                    values=(GROUP_LABELS[g] if g < len(GROUP_LABELS) else g + 1, i + 1, name,
                                            self.labels.get(name, "?"), note))
+        for i, name in enumerate(self._header_models()):
+            added = name in self.additions
+            note = ("added: the waves can use it" if added else
+                    "the waves can use it" if name == TRAM_MODEL else "the waves cannot use it")
+            self.models.insert("", "end", iid=f"h/{i}", tags=("added",) if added else (),
+                               values=("Event header", i + 1, name, self.labels.get(name, "?"), note))
+            total += 1
         if hasattr(self, "replacement"):
             self.model_selected()
             self._refresh_models_controls()
@@ -2155,6 +2206,9 @@ class NativeEventsWindow(tk.Toplevel):
         selection = self.models.selection()
         if not self.event or len(selection) != 2:
             self.status.set("Ctrl-select two model rows.")
+            return
+        if any(row.startswith("h/") for row in selection):
+            self.status.set("Only models of the same group can change order.")
             return
         (g, a), (other, b) = [map(int, row.split("/")) for row in selection]
         if g != other:

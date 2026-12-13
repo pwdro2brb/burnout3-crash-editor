@@ -1,4 +1,5 @@
 """Replacing an event's traffic models with models of the same group from other events."""
+from dataclasses import replace
 from pathlib import Path
 import struct
 import sys
@@ -147,7 +148,64 @@ class ModelAdditionTests(unittest.TestCase):
         self.assertEqual(sum(len(g) for g in read_groups(ms.add_models(plain, EVENT, ["HEVYCAR19"]), EVENT)), 12)
 
 
+    def test_adding_the_tram_writes_only_its_header_slot(self):
+        edited = ms.add_models(self.bgd, EVENT, [ms.TRAM_MODEL])
+        changed = {i - EVENT for i in range(len(edited)) if edited[i] != self.bgd[i]}
+        self.assertTrue(changed <= set(range(0x10, 0x18)) | {0xB5, 0xB6})
+        self.assertEqual(ms.header_models(edited, EVENT), (ms.TRAM_MODEL,))
+        self.assertEqual((edited[EVENT + 0xB5], edited[EVENT + 0xB6]), (0x04, 1))
+        self.assertEqual(read_groups(edited, EVENT), read_groups(self.bgd, EVENT))
+        schedule = tw.read_waves(edited, EVENT)
+        self.assertEqual(schedule.waves, tw.read_waves(self.bgd, EVENT).waves)
+        self.assertEqual(schedule.models[ms.TRAM_MODEL], tw.TRAM_GROUP)
+        self.assertEqual(ms.extra_models(edited, EVENT), (ms.TRAM_MODEL,))
+        # A group model in the same call joins its group.
+        both = ms.add_models(self.bgd, EVENT, ["COMPCAR18", ms.TRAM_MODEL])
+        self.assertEqual(read_groups(both, EVENT)[0], ("COMPCAR14", "COMPCAR12", "COMPCAR18"))
+        self.assertEqual(ms.header_models(both, EVENT), (ms.TRAM_MODEL,))
+        # A train the header already loads stays, and the count covers both.
+        train = bytearray(self.with_header_model(0x02, 0x08, "TSPCCAR1"))
+        train[EVENT + 0xB6] = 1
+        with_both = ms.add_models(bytes(train), EVENT, [ms.TRAM_MODEL])
+        self.assertEqual(ms.header_models(with_both, EVENT), ("TSPCCAR1", ms.TRAM_MODEL))
+        self.assertEqual(with_both[EVENT + 0xB6], 2)
+
+    def test_the_tram_is_refused_when_it_cannot_load(self):
+        groups = read_groups(self.bgd, EVENT)
+        self.assertIsNone(ms.can_add(groups, ms.TRAM_MODEL))
+        self.assertIn("already loaded", ms.can_add(groups, ms.TRAM_MODEL, extra=(ms.TRAM_MODEL,)))
+        self.assertIn("not a traffic model", ms.can_add(groups, "TSPCCAR1"))   # the trains are not offered
+        loaded = ms.add_models(self.bgd, EVENT, [ms.TRAM_MODEL])
+        with self.assertRaisesRegex(ValueError, "already loaded"):
+            ms.add_models(loaded, EVENT, [ms.TRAM_MODEL])
+        full = ms.add_models(self.bgd, EVENT, ["COMPCAR11", "COMPCAR13", "COMPCAR15", "COMPCAR16",
+                                               "COMPCAR17", "COMPCAR19"])
+        with self.assertRaisesRegex(ValueError, "All 12 model slots"):
+            ms.add_models(full, EVENT, [ms.TRAM_MODEL])
+        with self.assertRaisesRegex(ValueError, "holds another model"):
+            ms.add_models(self.with_header_model(0x04, 0x10, "TSPCCAR4"), EVENT, [ms.TRAM_MODEL])
+        with self.assertRaisesRegex(ValueError, "counts a different number"):
+            ms.add_models(self.with_header_model(0x01, 0x00, "TSPCCAR1"), EVENT, [ms.TRAM_MODEL])
+
+
 class ModelSwapExportTests(WaveExportTests):
+    def test_prepare_changes_adds_the_tram_and_the_waves_that_use_it(self):
+        lane = self.schedule.waves[0].lanes[0]
+        tram = replace(lane.vehicles[1], model=tw.TRAM_MODEL, kind=tw.TRAM_TYPE)
+        first = replace(self.schedule.waves[0], lanes=(replace(
+            lane, vehicles=(lane.vehicles[0], tram) + lane.vehicles[2:]),) + self.schedule.waves[0].lanes[1:])
+        waves = replace(self.schedule, waves=(first,) + self.schedule.waves[1:],
+                        models={**self.schedule.models, tw.TRAM_MODEL: tw.TRAM_GROUP})
+        plan = prepare_changes(self.root, self.event, GROUPS, model_additions=[tw.TRAM_MODEL], waves=waves,
+                               expected_waves=self.schedule.waves)
+        (_rel, (_old, new)), = plan.items()
+        self.assertEqual(ms.header_models(new, EVENT), (tw.TRAM_MODEL,))
+        self.assertEqual(read_groups(new, EVENT), GROUPS)
+        self.assertEqual(tw.read_waves(new, EVENT).waves, waves.waves)
+        # Without the tram in the export the same waves are refused.
+        with self.assertRaisesRegex(ValueError, "loaded models|as a tram"):
+            prepare_changes(self.root, self.event, GROUPS, waves=waves, expected_waves=self.schedule.waves)
+
     def test_prepare_changes_applies_swaps_then_order_and_waves(self):
         swaps = {"COMPCAR12": "COMPCAR18"}
         orders = (("COMPCAR18", "COMPCAR14"), *GROUPS[1:])

@@ -911,6 +911,67 @@ class NativeModelEditTests(unittest.TestCase):
         self.assertEqual(read_groups(new, offset)[0], ("COMPCAR14", "COMPCAR12", "COMPCAR18"))
         self.assertEqual(self.tw.read_waves(new, offset).waves[0].lanes[0].vehicles[0].model, "COMPCAR18")
 
+    def test_a_vehicle_becomes_a_tram_and_the_header_loads_it(self):
+        window = self.window
+        orders = window.orders
+        self.pick("w0/l0/v0")
+        labels = window.vehicle_model.cget("values")
+        tram = next(l for l in labels if l.startswith("TSPCCAR3"))
+        self.assertTrue(tram.endswith(ui.NOT_LOADED))
+        window.vehicle_model.set(tram)
+        window.apply_vehicle()
+        vehicle = window.schedule.waves[0].lanes[0].vehicles[0]
+        self.assertEqual((vehicle.model, vehicle.kind, vehicle.trailer), ("TSPCCAR3", self.tw.TRAM_TYPE, None))
+        self.assertEqual(window.additions, ("TSPCCAR3",))
+        self.assertEqual(window.orders, orders)   # the six lists do not change
+        self.assertEqual(window.models.item("h/0", "values")[2], "TSPCCAR3")
+        self.assertIn("added", window.models.item("h/0", "values")[4])
+        self.assertIn("7 of 12 used, including TSPCCAR3", window.model_budget.get())
+        kwargs = self.export_kwargs()
+        self.assertEqual(kwargs["model_additions"], ["TSPCCAR3"])
+        from resources.model_swap import add_models, header_models
+        offset = self.event.event_offset
+        new = self.tw.write_waves(add_models(self.bgd, offset, kwargs["model_additions"]), offset, kwargs["waves"])
+        self.assertEqual(header_models(new, offset), ("TSPCCAR3",))
+        self.assertEqual(read_groups(new, offset), read_groups(self.bgd, offset))
+        self.assertEqual(self.tw.read_waves(new, offset).waves[0].lanes[0].vehicles[0].kind, self.tw.TRAM_TYPE)
+        # The tram stays while a vehicle uses it.
+        window.models.selection_set("h/0")
+        window.remove_added_model()
+        self.assertIn("Change them first", window.status.get())
+        self.assertEqual(window.additions, ("TSPCCAR3",))
+
+    def test_the_tram_is_added_and_removed_in_models(self):
+        window = self.window
+        tram = next(o for o in window.addition.cget("values") if o.startswith("TSPCCAR3"))
+        self.assertIn("Event header", tram)
+        window.addition.set(tram)
+        window.add_model()
+        self.assertEqual(window.additions, ("TSPCCAR3",))
+        self.assertEqual(window.schedule.models["TSPCCAR3"], self.tw.TRAM_GROUP)
+        self.assertFalse(any(o.startswith("TSPCCAR3") for o in window.addition.cget("values")))
+        window.models.selection_set("h/0")
+        window.model_selected()
+        self.assertFalse(window.replacement.cget("values"))
+        window.replace_model()
+        self.assertIn("cannot be replaced", window.status.get())
+        window.models.selection_set("0/0", "h/0")
+        window.swap()
+        self.assertIn("same group", window.status.get())
+        window.models.selection_set("h/0")
+        window.remove_added_model()
+        self.assertEqual(window.additions, ())
+        self.assertNotIn("TSPCCAR3", window.schedule.models)   # the waves no longer see it
+        self.assertFalse(window.models.exists("h/0"))
+
+    def test_a_level_moved_to_another_track_does_not_take_the_tram(self):
+        from dataclasses import replace
+        window = self.window
+        window.event = replace(window.event, track="EU_P2_V1")
+        self.assertFalse(window.add_model("TSPCCAR3"))
+        self.assertIn("moving a level does not carry trams", window.status.get())
+        self.assertEqual(window.additions, ())
+
     def test_declining_the_addition_keeps_the_vehicle(self):
         window = self.window
         self.answer = False

@@ -175,8 +175,11 @@ The editor enforces these; the JSON importer and the CLI apply the same checks.
   them strictly in list order).
 - Models must already be loaded by the event: cars, vans, buses and truck cabs
   from the event's model groups, trailers from its trailer group. A truck needs
-  a trailer; other vehicles cannot have one. Trams are allowed only in events
-  that already use them. Use **Models and goals** to see what an event loads.
+  a trailer; other vehicles cannot have one. A tram (type 8) is the model
+  `TSPCCAR3`, which the event header must load: 13 events do, and **Models and
+  goals** can add it to any event with a free slot
+  ([trams-and-trains.md](trams-and-trains.md)). Use **Models and goals** to see
+  what an event loads.
 - Colour variants are 0–7 (the exact colour per model is not mapped yet).
 - A wave sets each lane speed at most once, from 0 to 240.
 - Everything must fit inside the event block. Wave data is rewritten inside the

@@ -16,8 +16,9 @@ different problem.
 - **Special models from the event header.** After the groups, the game (`FUN_00166f50`)
   also loads the model ID stored at block `+0x00`, `+0x08`, `+0x10`, `+0x18` or `+0x20`
   when bit 1, 2, 4, 8 or 16 of block `+0xB5` is set. 23 events use one: the tram
-  `TSPCCAR3` and the special vehicles `TSPCCAR1` and `TSPCCAR2`. They take a model slot
-  like any other model, even when no wave schedules them.
+  `TSPCCAR3` and the trains `TSPCCAR1` and `TSPCCAR2`. They take a model slot
+  like any other model, even when no wave schedules them. The editor can add the tram
+  to any event with a free slot ([trams-and-trains.md](trams-and-trains.md)).
 - **The model files are global.** Traffic models live in `PVEH/COMP/CARnn.BTV` and
   `PVEH/HEVY/CARnn.BTV` (`COMPCAR14` is `PVEH/COMP/CAR14.BTV`), not inside each track,
   so any event can name any of them.
@@ -107,8 +108,9 @@ that lane's speed to 10 (about 16 km/h), so they should crawl.
 
 Not offered:
 
-- Models never seen in a Crash event (lumber trailer `HEVYCAR28`, trams outside their
-  events).
+- Models never seen in a Crash event (lumber trailer `HEVYCAR28`) and the trains
+  (`TSPCCAR1`, `TSPCCAR2`, `TSPCCAR6`), which run outside the playable area. The tram
+  is offered: it goes to the event header ([trams-and-trains.md](trams-and-trains.md)).
 
 ## Garage cars
 
