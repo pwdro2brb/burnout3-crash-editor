@@ -44,15 +44,24 @@ def _name(raw, directory):
     return item
 
 
-def _files(stream):
+VOLUME = b'SLUS_21050'
+
+
+def _files(stream, volume=VOLUME):
+    """path -> (byte offset, size) of each file. ``volume`` is the volume name the disc must have;
+    None takes any PS2 DVD image (scripts/disc_report.py)."""
     volume_size = stream.seek(0, 2)
     stream.seek(16 * SECTOR)
     primary = stream.read(SECTOR)
     if (len(primary) != SECTOR or primary[:7] != b'\x01CD001\x01'
-            or primary[40:72].rstrip(b' ') != b'SLUS_21050'
             or _dual(primary, 128, 2) != SECTOR or _dual(primary, 80, 4) * SECTOR != volume_size
             or _dual(primary, 120, 2) != 1 or _dual(primary, 124, 2) != 1):
         raise ValueError('Select a Burnout 3 USA (SLUS-21050) ISO9660 image with 2048-byte sectors.')
+    found = primary[40:72].rstrip(b' ')
+    if volume is not None and found != volume:
+        name = found.decode('ascii', 'replace') or 'unnamed'
+        raise ValueError(f'This disc is {name}, not Burnout 3 USA (SLUS_21050): the editor reads only the '
+                         'USA version for now (docs/other-versions.md).')
     terminator = stream.read(SECTOR)
     if terminator[:7] != b'\xffCD001\x01':
         raise ValueError("The end of the Burnout 3 ISO's descriptors is invalid.")
