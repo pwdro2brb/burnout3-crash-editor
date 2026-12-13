@@ -12,6 +12,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from editor import theme
+from editor.app_paths import home
 from editor.catalog import traffic_catalog
 from editor.start_tab import StartTab
 from resources import iso_folder, level_patch, track_transfer as tt
@@ -161,7 +162,7 @@ class NativeEventsWindow(tk.Toplevel):
         self.event_list.bind("<<TreeviewSelect>>", lambda _: self.select())
         self.query.trace_add("write", lambda *_: self.filter_events())
         self.protocol("WM_DELETE_WINDOW", self.close)
-        local = Path(__file__).resolve().parents[3] / "Burnout 3 - Takedown (USA)"
+        local = home().parent / "Burnout 3 - Takedown (USA)"
         if (local / "DATA" / "STAGEHED.BIN").is_file():
             self.after_idle(lambda: self.open_game(local))
 
@@ -2426,7 +2427,7 @@ PATCH_NOTE = ("A level patch (.b3patch) holds only what an edit changed: a few k
               "it builds, and one can be made from any edited ISO, also from earlier versions of the editor.\n\n"
               "To share levels, send the patches: anyone with the original USA ISO builds the edited copy "
               "from them. Several patches go into one ISO when they change different levels.")
-OPENED_ISOS = Path(__file__).resolve().parents[2] / "outputs" / "opened ISOs"
+OPENED_ISOS = home() / "outputs" / "opened ISOs"
 
 
 def opened_folder(iso: Path) -> Path:

@@ -14,6 +14,25 @@ contains only original code and documentation: no ISO, ELF, BIOS, game resources
 saves, dumps, decompiled code or analysis exports. This project is not affiliated
 with or endorsed by Electronic Arts or Criterion Games.
 
+## For players
+
+To play levels that others made, you need no Python, only the Windows program and your
+own ISO of the game:
+
+1. Download `Burnout3CrashEditor-…-windows-x64.zip` from the
+   [latest release](https://github.com/pwdro2brb/burnout3-crash-editor/releases/latest),
+   unzip it to a folder you can write to and open **Burnout3CrashEditor.exe**. Windows may
+   say that the publisher is unknown (the program is not signed): choose **More info**,
+   then **Run anyway**.
+2. Click **Waves & models (disc)…**, then **Level patches…** →
+   **Build an ISO from patches…**.
+3. Choose the `.b3patch` files you received, then your unmodified ISO (USA,
+   `SLUS-21050`), then a name for the new ISO.
+4. Boot the new ISO in PCSX2 and start the levels from the game's Crash menu. A save
+   state made with another ISO brings back the old levels, so don't load one.
+
+The same program makes levels too: see [Quick start](#quick-start).
+
 ## What you can do
 
 | Tool | What it does | Needs |
@@ -42,8 +61,9 @@ format and the evidence behind it.
 
 ## Requirements
 
-- **Python 3.10 or later**, standard library only. The graphical editor needs Tcl/Tk,
-  which the Windows Python installer includes by default.
+- **Python 3.10 or later**, standard library only (not needed with the Windows release,
+  see [For players](#for-players)). The graphical editor needs Tcl/Tk, which the Windows
+  Python installer includes by default.
 - **Burnout 3: Takedown USA** (`SLUS-21050`, CRC `BEBF8793`), extracted to a folder with
   `DATA` and `TRACKS` (any ISO9660 extractor works). Keep the matching ISO to build
   edited copies.
@@ -59,7 +79,8 @@ Other game regions, versions or emulator builds need their own validation: see
 
 ### Open the editor
 
-Double-click **Open Editor.cmd**, or run from the project folder:
+Open **Burnout3CrashEditor.exe** from the [Windows release](#for-players), or double-click
+**Open Editor.cmd**, or run from the project folder:
 
 ```powershell
 python -B scripts/editor/run_editor.py
@@ -181,6 +202,7 @@ scripts/
   models.py                Command-line model replacement tool
   patches.py               Level patches: make, check and build ISOs from .b3patch files
   disc_report.py           A disc's serial, CRC and file hashes, to compare game releases
+  build_release.py         Builds the Windows release (PyInstaller)
   common.py                Shared path/config handling for the research scripts
   editor/                  Tkinter editor, PINE client, live-session profile and tests
   resources/               Readers/writers for the game files (events, paths, waves, ISO)
@@ -232,6 +254,22 @@ python -B -m unittest discover -s scripts/editor -p "test_*.py"
 
 The tests use generated data only (no game files) and should all pass; a few subcases
 are skipped when Windows does not allow creating symbolic links.
+
+## Building the Windows release
+
+On 64-bit Windows with Python 3.10 or later, install PyInstaller in a separate
+environment and run the build script:
+
+```powershell
+python -m venv build-env
+build-env\Scripts\python -m pip install pyinstaller==6.22.3
+build-env\Scripts\python scripts\build_release.py --version 1.0.0
+```
+
+It writes the program folder and `Burnout3CrashEditor-v1.0.0-windows-x64.zip`, with its
+SHA-256, to `outputs/release`. The zip holds only the editor's code, the Python runtime
+with Tcl/Tk, a read-me and the licenses; the program keeps its files in `outputs` next to
+`Burnout3CrashEditor.exe`.
 
 ## Contributing
 
