@@ -1,0 +1,282 @@
+# User guide
+
+A tour of the editor, one window at a time. In each picture, coloured circles mark the
+parts the text explains; the text names every control by its label on screen, with the
+colour of its circle in brackets.
+
+The editor has two windows:
+
+- **Crash events on the disc** makes new versions of the Crash levels and builds an ISO
+  with them. These changes are permanent: they are in the new ISO.
+- **Crash event editor** changes the event that is running in PCSX2, for that session
+  only (live editing).
+
+Both have a **Help** button that opens this page. You need your own ISO of
+*Burnout 3: Takedown*, USA release (`SLUS-21050`): no game files come with the editor.
+
+- [The start window](#the-start-window)
+- [Editing levels on the disc](#editing-levels-on-the-disc):
+  [traffic waves](#traffic-waves), [a lane](#a-lane), [a vehicle](#a-vehicle),
+  [models and goals](#models-and-goals), [start and pickups](#start-and-pickups),
+  [moving the whole level](#move-the-whole-level), [building the ISO](#build-the-iso),
+  [sharing](#share-your-levels), [limits](#limits)
+- [Live editing in PCSX2](#live-editing-in-pcsx2):
+  [connect and pause](#connect-and-pause), [choose vehicles](#choose-vehicles),
+  [add vehicles behind](#add-vehicles-behind), [top view](#top-view),
+  [save your work](#save-your-work)
+
+## The start window
+
+![The start window before connecting](images/guide/start-window.png)
+
+This is the first window the editor opens. From here you can do two things:
+
+- **Waves & models (disc)…** opens the disc window, where you make new versions of the
+  levels. The game does not need to be running.
+- **Connect** links the editor to Burnout 3 running in PCSX2, and the window then lists
+  the event's vehicles as they are in the game. Start the game first.
+
+## Editing levels on the disc
+
+![The disc window on the Traffic waves tab](images/guide/disc-window.png)
+
+- **Open ISO…** (white circle) chooses the ISO whose levels you will edit: your original
+  ISO, or one the editor built before (the new edits then go on top of the old ones).
+  **Open game folder…** opens a folder with the game's extracted files instead.
+- **Level patches…** is the heart of sharing: it builds an edited ISO from a file with
+  your edits (a level patch), or makes that file from an edited ISO. See
+  [Share your levels](#share-your-levels).
+- The **Events** list (grey circle) chooses the level to edit. Type in the box above it
+  to search by number, name, track or key.
+- **Find session event** selects the event the live editor is connected to.
+
+Each level has four tabs: **Traffic waves**, **Models and goals**, **Start and pickups**
+and **Track paths** (a drawing of the track's roads).
+
+### Traffic waves
+
+The **Traffic waves** tab (pink circle) edits the level's traffic. The traffic comes in
+waves: wave 1 loads when the event starts and the others at set times. In a wave you can
+change everything: how many cars, which models and the distance between them.
+
+- The **timeline** at the top shows when each wave loads and when late cars drive in.
+- The **Wave → lane → vehicle** list (purple circle) holds the waves, each wave's lanes and
+  each lane's vehicles. Click a wave to see the wave panel (green circle), a lane to see
+  the [lane panel](#a-lane), or a vehicle to see the [vehicle panel](#a-vehicle).
+- **+ Add wave** (red circle) adds a wave. **Duplicate**, **Copy** and **Paste** copy a
+  wave, also to another level of the same track; **Export JSON…** and **Import JSON…**
+  save the waves to a file and load them back.
+- The **map** (yellow circle) shows the level and always marks where the player starts
+  (red arrow), to use as a reference. Wheel: zoom; drag: move.
+- The **wave panel** (green circle):
+  - **Loads at (seconds)** is when the wave appears: type it and click **Apply**. Wave 1
+    cannot move or be removed; **Remove wave** removes the others.
+  - Below it, choose the lane where the wave's cars appear (a lane is not always the
+    whole road) and click **+ Add lane**. The list says which waves already use each
+    lane, and **Pick on map** lets you click the lane on the map instead.
+- Under the list, the bar shows how much of the level's traffic space is used and how many
+  more vehicles fit.
+
+### A lane
+
+![The lane panel](images/guide/lane-panel.png)
+
+Click a lane in the list to see this panel, still in the Traffic waves tab.
+
+- **Speed** (black circle) sets the speed of every car of the lane, in miles per hour; the
+  line below shows it in km/h. Click **Apply**. It counts for the cars that appear from
+  this wave on.
+- **Late cars enter at** (red circle) sets where on the lane (in units) the cars that drive
+  in later appear; click **Apply**. **Remove lane** removes the whole lane from the wave.
+- **Add several to this lane** (yellow circle) adds a group of cars. Choose the **Model**
+  (the list shows the models you can use) and **How many**, then one of:
+  - **On the road, every** … **units behind the last**: the cars are on the road when the
+    wave loads, one behind the other at that distance (15 units unless you change it);
+  - **Drive in from** … **s, one every** … **s**: the cars drive in later, the first at
+    that time and then one every so many seconds.
+
+  The blue line says where the new cars will be. Click **+ Add**.
+
+### A vehicle
+
+![The vehicle panel](images/guide/vehicle-panel.png)
+
+Click a vehicle in the list to change that one vehicle.
+
+- **Model** (yellow circle) changes its model. A model marked *not loaded yet* is added to
+  the level when you apply (see [Models and goals](#models-and-goals)).
+- **Trailer** (red circle) is only for truck cabs: choose what the truck pulls.
+- **Colour** (orange circle) changes the colour. A few vehicles, such as the buses, have
+  one colour only; most have several.
+- **On the road at (units)** or **Drives in at (s)** (green circle): the vehicle is on the
+  road at that point when its wave loads, or drives in at that time, as in the
+  [lane panel](#a-lane).
+- **Apply** (blue circle) saves the changes. **Duplicate** copies the vehicle into the same
+  lane (15 units behind, or 1 s later). **Remove** takes it out; a truck and its trailer
+  count as one vehicle here, and so does a tram. **▲ Front** and **▼ Back** move it one
+  place in the lane's queue.
+
+### Models and goals
+
+![The Models and goals tab](images/guide/models-and-goals.png)
+
+Click the **Models and goals** tab (black circle).
+
+- The list (grey circle) shows every traffic model the level loads.
+- **Replace selected with** (red circle) swaps the selected model for another one of the
+  same group: choose it, then click **Replace model**. A level loads 12 different models
+  at most, and the blue line says how many slots are used. To add a model, choose it next
+  to **Add a model to the event** and click **+ Add model**. **Remove added model**
+  removes one you added.
+- **Goals and Crashbreaker** (blue circle): **Gold**, **Silver** and **Bronze** are the
+  money needed for each medal, at most $999,999 each. The game writes each goal into a
+  short text, so a bigger number runs into the next medal on screen, and the editor
+  refuses it. **Wrecks for Crashbreaker (6–15)** is how many vehicles must crash before
+  the Crashbreaker is ready.
+
+### Start and pickups
+
+![The Start and pickups tab](images/guide/start-and-pickups.png)
+
+Click the **Start and pickups** tab (black circle).
+
+- The list (grey circle) shows where the player starts and every pickup and ramp of the
+  level. **Shown in** says in which modes each one appears: **normal** is the
+  single-player Crash, **A** the split-screen versus and **B** the co-op. Pickups in grey
+  do not appear in a normal Crash.
+- The controls (red circle):
+  - **Pickup** is the type of the pickup selected in the list (boost, cash, multipliers…):
+    choose another type to change it.
+  - **normal**, **A** and **B** are the modes the pickup appears in: tick all three to have
+    it in every mode.
+  - **Apply** saves the changes of the selected pickup.
+  - **Place on map** moves the selected start, pickup or ramp: click it, then a road on the
+    map (green circle).
+  - **Flip** turns the selected start, pickup or ramp around (180°).
+  - **+ Pickup** and **+ Ramp** add one: click the button, then a road on the map.
+    **Remove** removes the selected pickup or ramp.
+  - **Copy all from** and **Copy** take the start, the pickups and the ramps of another
+    level of the same track (the traffic does not change).
+  - **Undo all** brings back the level's original start, pickups and ramps, and undoes a
+    move of the whole level.
+- The map (green circle) shows the pickups, the ramps and the player's start.
+
+#### Move the whole level
+
+The most interesting part (purple circle) moves the whole level to another place: the
+start, the pickups, the ramps, the traffic, and the intro and score cameras.
+
+1. In **Move the whole level · track**, choose the track: the level's own track, or a
+   track that has no Crash events, such as the long race tracks (experimental, see
+   below).
+2. In **to**, choose where the crash happens: a junction (the list says which ones no
+   level uses), or click **Road spot** and then any spot of a road on the map.
+3. Click **Move level**.
+
+The editor tries to take all the vehicles of the Traffic waves tab and all the pickups to
+the new place, but it can't always fit everything perfectly: check them afterwards. That
+is why it is best to move the level first, before you edit the waves or the pickups, and
+only if you want the crash somewhere else. The intro and score cameras work at any new
+place. The note under the buttons says which road the car drives in on, or why a road
+cannot be used.
+
+A move to a track without Crash events is experimental and not validated: only the
+offline single race on such a track was checked (see the
+[README](../README.md#make-a-new-version-of-a-crash-event)).
+
+### Build the ISO
+
+Every tab has **Build ISO copy…** at the bottom:
+
+1. Choose the Burnout 3 ISO that the edits go on (your original, or the ISO you opened).
+2. Choose where to save the new ISO.
+3. A window shows the progress. When it ends, boot the new ISO in PCSX2 and play.
+
+Start the level from the game's menu: a savestate brings back the old level. If you
+edited several levels, the editor asks whether to put them all in the same ISO.
+**Export files…** writes the edited files to a folder instead of an ISO.
+
+### Share your levels
+
+Next to the new ISO, the editor writes a level patch (a `.b3patch` file of a few
+kilobytes) with only your edits: share that, not the ISO. **Level patches…** →
+**Build an ISO from patches…** makes an ISO from the original and any number of patches;
+**Make a patch from an edited ISO…** turns an edited ISO into a patch. See
+[level patches](level-patches.md).
+
+### Limits
+
+Every level has limits on what it can hold, and each tab shows how close you are: the
+traffic space under the waves list, the 12 model slots in Models and goals, and the
+pickups (20 per mode) and ramps (5) in Start and pickups.
+
+## Live editing in PCSX2
+
+The live editor changes the event that is running in PCSX2. These changes last until the
+event restarts; to repeat a scene, save it in the **Project** tab. It needs a test
+installation of PCSX2 with PINE enabled: see the [first-use guide](editor-quickstart.md).
+
+### Connect and pause
+
+![The connection bar](images/guide/live-pause-bar.png)
+
+With Burnout 3 running in PCSX2, click **Connect** in the start window. Once it is
+connected, as in the picture, click **Pause PCSX2** (black circle), or pause PCSX2 itself.
+
+- **Resume** unpauses the game.
+- **Finish pending request** finishes a vehicle request that was left halfway, for
+  example by loading another state. Use it with the game paused.
+- **Cancel queue** drops the groups of a large request that are still waiting; the
+  vehicles already made stay.
+
+### Choose vehicles
+
+Once paused, the **Vehicles** tab lists the vehicles up to a certain distance from you.
+Click one, or several with Ctrl or Shift; **Last car of each lane** picks the last car of
+every queue.
+
+- **Experimental mode (larger amounts and distances)**, at the bottom, lets you put cars
+  very close together (0.1 units apart, for example) and add more than 8 at a time, as
+  many as fit the road. It can freeze the game or lose physics: save a state first.
+- **Speed-eligible** selects every car whose speed can change. Scroll down the right
+  panel to **Nominal target (km/h)**, type a speed and click **Apply speed**: it changes
+  them all at once, and they speed up gradually.
+
+### Add vehicles behind
+
+![The Add vehicles behind panel](images/guide/live-add-vehicles.png)
+
+Select a vehicle that can be a reference, and these options appear (black circle):
+
+- **Model**: the same model as the selected vehicle, or one of the models the level
+  loaded.
+- **Single model** or **Alternate models** (then choose which ones).
+- **Distance behind** (15 is a good value) and **Amount**.
+- **Colour variation (experimental)**.
+
+Click **Add vehicles behind**, then:
+
+1. Put Burnout 3 and the editor side by side.
+2. Click **Resume** in the editor (the game must not be paused in its own menu either),
+   let it run for about a second, then click **Pause PCSX2**.
+3. If a message still says the request is not finished, and no vehicle can be added,
+   repeat step 2 until the message goes away. Many vehicles, or long distances, take
+   more rounds.
+
+The new vehicles take the speed of the selected vehicle: they start at its top speed.
+
+### Top view
+
+![The Top view tab](images/guide/live-top-view.png)
+
+The **Top view** tab is a map with every vehicle the game loaded. Click a vehicle (a
+circle) to select it and edit from there: this is the easiest way to edit.
+
+The red dashed circle (black arrow) is the range around the player where the editor can
+change vehicles. You can add cars beyond it, but you can't change their speed
+afterwards, because they are out of that range.
+
+### Save your work
+
+The **Project** tab saves what you made so that you can play it again: see
+[create an event project](editor-quickstart.md#create-an-event-project).

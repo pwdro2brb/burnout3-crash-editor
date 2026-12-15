@@ -47,8 +47,8 @@ Play levels that others made (.b3patch files):
 4. Boot the new ISO in PCSX2 and start the levels from the game's Crash menu.
    A save state made with another ISO brings back the old levels.
 
-To make your own levels, read "Make a new version of a Crash event" in the
-guide at the address above.
+To make your own levels, click "Help" in the editor: it opens the illustrated
+user guide.
 
 The editor keeps its files in the "outputs" folder next to this program: unzip
 it to a folder you can write to, such as your Desktop or Documents. No game

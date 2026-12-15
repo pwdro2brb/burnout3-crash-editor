@@ -8,6 +8,9 @@
 !/CONTRIBUTING.md
 !/docs/
 !/docs/*.md
+!/docs/images/
+!/docs/images/guide/
+!/docs/images/guide/*.png
 !/scripts/
 !/scripts/**/
 !/scripts/**/*.py

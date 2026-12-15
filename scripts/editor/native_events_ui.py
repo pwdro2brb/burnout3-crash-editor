@@ -11,7 +11,7 @@ import struct
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from editor import theme
+from editor import theme, user_guide
 from editor.app_paths import home
 from editor.catalog import traffic_catalog
 from editor.start_tab import StartTab
@@ -96,8 +96,10 @@ class NativeEventsWindow(tk.Toplevel):
         ttk.Label(bar, text="BURNOUT 3", style="HeaderAccent.TLabel").grid(row=0, column=0, sticky="w")
         ttk.Label(bar, text="  Crash events on the disc", style="Header.TLabel").grid(row=0, column=1, sticky="w")
         self.source = tk.StringVar(value="Choose the folder that contains DATA and TRACKS.")
-        ttk.Label(bar, textvariable=self.source, style="HeaderMuted.TLabel").grid(
-            row=0, column=2, sticky="w", padx=(16, 0))
+        source = ttk.Label(bar, textvariable=self.source, style="HeaderMuted.TLabel", anchor="w")
+        source.grid(row=0, column=2, sticky="ew", padx=(16, 0))
+        # Wrap the text, instead of cutting it off, when the buttons leave it little room.
+        source.bind("<Configure>", lambda e: source.configure(wraplength=max(120, e.width)))
         ttk.Button(bar, text="Open game folder…", style="Header.TButton",
                    command=self.choose_folder).grid(row=0, column=3, padx=(6, 0))
         ttk.Button(bar, text="Open ISO…", style="Header.TButton",
@@ -106,6 +108,8 @@ class NativeEventsWindow(tk.Toplevel):
                    command=self.level_patches).grid(row=0, column=5, padx=(6, 0))
         ttk.Button(bar, text="Find session event", style="Header.TButton",
                    command=self.locate).grid(row=0, column=6, padx=(6, 0))
+        ttk.Button(bar, text="Help", style="Header.TButton",
+                   command=self.show_help).grid(row=0, column=7, padx=(6, 0))
         pane = ttk.Panedwindow(self, orient="horizontal")
         pane.grid(row=1, column=0, sticky="nsew", padx=12, pady=12)
         left = theme.card(pane, padding=10)
@@ -1993,6 +1997,14 @@ class NativeEventsWindow(tk.Toplevel):
         self.event_list.focus(key)
         self.event_list.see(key)
         self.select()
+
+    def show_help(self):
+        """Open the user guide at the part about the open tab, or say where it is when no browser opens."""
+        tab = self.tabs.select()
+        section = user_guide.DISC_TABS.get(self.tabs.tab(tab, "text") if tab else "", user_guide.DISC)
+        if not user_guide.open_guide(section):
+            messagebox.showinfo("Help", f"Open the user guide in a web browser:\n\n{user_guide.address(section)}",
+                                parent=self)
 
     def locate(self):
         key = (self.current_identity() or {}).get("event_key")

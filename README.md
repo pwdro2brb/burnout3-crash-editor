@@ -31,7 +31,8 @@ own ISO of the game:
 4. Boot the new ISO in PCSX2 and start the levels from the game's Crash menu. A save
    state made with another ISO brings back the old levels, so don't load one.
 
-The same program makes levels too: see [Quick start](#quick-start).
+The same program makes levels too: see the illustrated [user guide](docs/user-guide.md) or
+[Quick start](#quick-start).
 
 ## What you can do
 
@@ -79,6 +80,9 @@ Other game regions, versions or emulator builds need their own validation: see
 [other versions](docs/other-versions.md).
 
 ## Quick start
+
+New to the editor? The [user guide](docs/user-guide.md) walks through every window with
+pictures, and the **Help** button of each window opens it.
 
 ### Open the editor
 
@@ -176,6 +180,7 @@ when you get close. Live edits are lost when the event restarts; save a scene in
 
 | Topic | Document |
 | --- | --- |
+| Using the editor, window by window, with pictures | [user-guide.md](docs/user-guide.md) |
 | How Crash traffic is scheduled and how to edit it | [traffic-waves.md](docs/traffic-waves.md) |
 | Editing events on the disc (goals, Crashbreaker, models, ISO export) | [native-crash-events.md](docs/native-crash-events.md) |
 | Sharing levels as patches, opening an edited ISO | [level-patches.md](docs/level-patches.md) |
