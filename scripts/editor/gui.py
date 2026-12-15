@@ -17,7 +17,7 @@ from typing import Any, Callable, Protocol
 
 from resources.traffic_waves import density_warning
 
-from editor import theme
+from editor import theme, user_guide
 from editor.app_paths import home
 
 
@@ -377,6 +377,8 @@ class EditorApp:
         self.waves_button = ttk.Button(actions, text='Waves & models (disc)…', style='Header.TButton',
                                        command=lambda: self.open_native_events(tab='waves'))
         self.waves_button.pack(side='left', padx=(8, 0))
+        self.help_button = ttk.Button(actions, text='Help', style='Header.TButton', command=self.show_help)
+        self.help_button.pack(side='left', padx=(8, 0))
 
         # --- connection / emulator strip -------------------------------------
         body = ttk.Frame(container, padding=(16, 12, 16, 0))
@@ -2115,6 +2117,12 @@ class EditorApp:
 
     def confirm_project_base(self) -> None:
         self._confirm_project(base=True)
+
+    def show_help(self) -> None:
+        """Open the user guide in the browser, or say where it is when no browser opens."""
+        if not user_guide.open_guide():
+            messagebox.showinfo('Help', f'Open the user guide in a web browser:\n\n{user_guide.address()}',
+                                parent=self.root)
 
     def open_native_events(self, tab: str | None = None) -> None:
         from editor.native_events_ui import NativeEventsWindow

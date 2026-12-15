@@ -54,6 +54,7 @@ class BuildTests(unittest.TestCase):
             self.assertIn(b'MIT License', files.read(f'{NAME}/LICENSE.txt'))
         self.assertIn('Burnout 3 Crash Editor 1.2.3', read_me)
         self.assertIn('Build an ISO from patches', read_me)
+        self.assertIn('click "Help"', read_me)
         self.assertIn(build_release.PROJECT, read_me)
         self.assertIn('\r\n', read_me)
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
