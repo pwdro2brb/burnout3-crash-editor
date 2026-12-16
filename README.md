@@ -5,6 +5,10 @@ Research tools and an editor for the **Crash Mode** events of *Burnout 3: Takedo
 events: choose the traffic, where and when every vehicle enters, the medal goals and
 the Crashbreaker, and test the result on PCSX2.
 
+[![Video: the Burnout 3 Crash Mode editor in action](https://img.youtube.com/vi/ES9NQLmoz2c/hqdefault.jpg)](https://youtu.be/ES9NQLmoz2c)
+
+**[Watch the video](https://youtu.be/ES9NQLmoz2c)** (14 minutes): the editor and the levels made with it.
+
 > **Status: experimental.** Everything here was reverse engineered and is tested on one
 > game version and one emulator version. Keep backups of your saves and never edit your
 > only copy of the game.
