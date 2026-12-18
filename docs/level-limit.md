@@ -41,7 +41,8 @@ Any of the 100 levels can become a new level with the disc editor
 ([native Crash events](native-crash-events.md)):
 
 - **Move the whole level** to another junction, to a spot on any road, or (experimental)
-  to one of the 15 tracks that have no Crash events;
+  to another track (33 of the 36, with or without levels of their own; one moved level
+  each);
 - new traffic waves, models, start, pickups, ramps, intro and score cameras, medal goals
   and Crashbreaker count;
 - several remade levels in one ISO, shared as small [level patches](level-patches.md).

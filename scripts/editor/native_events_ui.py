@@ -406,10 +406,6 @@ class NativeEventsWindow(tk.Toplevel):
         if not model:
             self.status.set("Choose a model to add.")
             return False
-        if model == TRAM_MODEL and self.event.track != self.events.get(self.event.key, self.event).track:
-            self.status.set("This level is moved to another track, and moving a level does not carry "
-                            "trams yet. Add the tram to a level on its own track.")
-            return False
         reason = can_add(self.orders, model, self._trams(), self._model_root())
         if reason:
             self.status.set(reason)

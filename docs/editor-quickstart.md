@@ -24,6 +24,10 @@ copy of the emulator and keep a reference state of the event before editing.
    `[EmuCore]`: `EnablePINE=enabled`. Close the emulator before editing that
    file, keep a copy and restart it afterwards. Only change the test
    installation. The default port is 28011 and the connection is local only.
+   Newer PCSX2 versions have the setting under **Tools → Show Advanced
+   Settings**, then **Settings → Advanced → PINE Settings → Enable** (slot
+   28011); the editor was not tried with them. Until it connects, the start
+   window shows these steps.
 3. Open **Open Editor.cmd** in the project folder and click **Connect**.
 4. When shown, use **Pause PCSX2** and **Resume** in the editor. They identify
    the installation behind the PINE connection and confirm the pause through

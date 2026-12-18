@@ -166,11 +166,12 @@ Click the **Start and pickups** tab (black circle).
 The most interesting part (purple circle) moves the whole level to another place: the
 start, the pickups, the ramps, the traffic, and the intro and score cameras.
 
-1. In **Move the whole level · track**, choose the track: the level's own track, or a
-   track that has no Crash events, such as the long race tracks (experimental, see
-   below).
+1. In **Move the whole level · track**, choose the track: the level's own track or another
+   one (experimental, see below). The tracks with no levels come first, such as the long
+   race tracks, then the tracks that have levels, each with how many.
 2. In **to**, choose where the crash happens: a junction (the list says which ones no
-   level uses), or click **Road spot** and then any spot of a road on the map.
+   level uses, on another track too), or click **Road spot** and then any spot of a road on
+   the map.
 3. Click **Move level**.
 
 The editor tries to take all the vehicles of the Traffic waves tab and all the pickups to
@@ -180,8 +181,10 @@ only if you want the crash somewhere else. The intro and score cameras work at a
 place. The note under the buttons says which road the car drives in on, or why a road
 cannot be used.
 
-A move to a track without Crash events is experimental and not validated: only the
-offline single race on such a track was checked (see the
+A move to another track is experimental and not validated. The level takes the place of
+that track's online race stage, so each track takes one moved level; the track's own levels
+stay as they are, and trams go with the level. Only the offline single race on such a
+track was checked (see the
 [README](../README.md#make-a-new-version-of-a-crash-event)).
 
 ### Build the ISO
@@ -219,6 +222,13 @@ installation of PCSX2 with PINE enabled: see the [first-use guide](editor-quicks
 ### Connect and pause
 
 ![The connection bar](images/guide/live-pause-bar.png)
+
+Live editing needs **PINE** turned on in PCSX2: until it connects, the start window says
+how. In PCSX2 1.7.2521, the version the editor was tested with, close PCSX2, set
+`EnablePINE=enabled` under `[EmuCore]` in `inis/PCSX2_vm.ini` and start it again. Newer
+versions have it under **Tools → Show Advanced Settings**, then **Settings → Advanced →
+PINE Settings → Enable** (slot 28011; not tried with the editor). Editing the disc (the
+next sections' **Waves & models (disc)…** window) does not need PINE.
 
 With Burnout 3 running in PCSX2, click **Connect** in the start window. Once it is
 connected, as in the picture, click **Pause PCSX2** (black circle), or pause PCSX2 itself.

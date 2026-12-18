@@ -54,12 +54,12 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
 
     ``transfer`` = (track, movers) moves the level to another track first (experimental,
     resources/track_transfer.py, NOT VALIDATED): that track's file gets the level's stage, with
-    its race gates moved by ``movers``, and the slot's pair in STAGEHED.BIN and PRGDATA.BIN names
-    it; the executable gets the patched track lookup (ASSUMPTION A-0002), without which the Crash
-    menus load the track the key's characters name. Every other option then applies to the level
-    there: ``waves``, ``start_grid``, ``expected_start_grid`` and the model options in that track's
-    terms, ``expected_orders`` and the goals as on the level's own track (``expected_waves`` is
-    not checked).
+    its race gates moved by ``movers``, next to the track's own levels if it has any, and the
+    slot's pair in STAGEHED.BIN and PRGDATA.BIN names it; the executable gets the patched track
+    lookup (ASSUMPTION A-0002), without which the Crash menus load the track the key's characters
+    name. Every other option then applies to the level there: ``waves``, ``start_grid``,
+    ``expected_start_grid`` and the model options in that track's terms, ``expected_orders`` and
+    the goals as on the level's own track (``expected_waves`` is not checked).
 
     ``current`` chains several events into one export: a dict of relative path ->
     bytes already edited by earlier calls. This call starts from those bytes,
@@ -70,7 +70,7 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
             raise ValueError("A level moved to another track keeps its own start grid; copy it before the move.")
         current = {} if current is None else current
         # ASSUMPTION A-0001 (track_transfer.py): the stage the level takes there is not used offline.
-        event = tt.stage_for_export(root, event, transfer[0], transfer[1], current, waves)
+        event = tt.stage_for_export(root, event, transfer[0], transfer[1], current)
         expected_waves = None
     stage_path = stagehed_path(root)
     track_path = bgd_path(root, event.track)

@@ -1,5 +1,5 @@
 """Move a whole Crash level from its junction to another junction of the same track
-(or, with resources/track_transfer.py, of a track without Crash events), or to any
+(or, with resources/track_transfer.py, of another track, with or without Crash events), or to any
 spot of a road (road_spot), since long roads such as highways have few junctions.
 
 The level keeps its design: the car starts as far before the new junction as it

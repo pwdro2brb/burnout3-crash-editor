@@ -398,8 +398,10 @@ loads that stage (A-0001). The offline single race on an edited track still aske
 - resource 1 becomes a Crash traffic block built from the track's race block: its
   traffic sources (flags cleared, as in every Crash event), the `+0x44` table, the
   `+0xAC` list and one wave that lists every source lane with the race speeds but no
-  ambient traffic. The race-only tables are empty and the model lists are the level's.
-  Levels with trams or other header models are refused for now;
+  ambient traffic. The race-only tables are empty and the model lists are the level's,
+  and so are the block header's special models (the five IDs at `+0x00` and the flags at
+  `+0xB4`: the tram, or a train no wave uses, in 23 of the 100 levels), so trams go with
+  the level (`level_header` accepts the headers of all 100 levels);
 - resource 0 (start, pickups, ramps and race gates) goes in the last sector of the old
   traffic block's room;
 - the level is then placed at a junction of the new track as **Move the whole level to**
@@ -430,10 +432,17 @@ That run identified the tracks only by their scenery; by the code above it loade
 levels' own tracks, so it says nothing about the transfer.
 
 The editor offers this as an experiment: in the Start and pickups tab, **Move the whole
-level · track** lists the 15 tracks without Crash events whose online race stage
-`track_transfer.find_host` accepts (all 18 but EU_C1_V2, EU_M1_V1 and US_P2_V1), with their
-names from the executable's track table at `0x3CC560`/`0x3CC680`; a track already holding another
-edited level is not offered. After the move, the waves, models and start tabs edit the
+level · track** lists the 33 tracks whose online race stage `track_transfer.find_host`
+accepts, with their names from the executable's track table at `0x3CC560`/`0x3CC680`: first
+the 15 without Crash events, then the 18 with Crash events, each with how many levels it has.
+On those the track's own levels stay as they are and the moved level takes the online race
+stage next to them; their junctions show as used. Three tracks are refused: on EU_M1_V1 and
+US_P2_V1 the online race shares its traffic block with the offline battle race `OFFBTRCF`, and
+EU_C1_V2 lists the online race twice with the same block, which would then belong to two
+stages. On all 33 no other stage's resources overlap the host block and the block is in none
+of the header's race-traffic entries (`+0x800`: sizes at `+0x2034`, offsets at `+0x2040`). A
+track takes one moved level, so a track another level was already moved to is not offered.
+After the move, the waves, models and start tabs edit the
 level in that track's stage; **Undo all** brings it back to its own track. The export
 writes the new track's `GAMEDATA.BGD`, `STAGEHED.BIN` and `PRGDATA.BIN`, and the default ISO
 name ends in "moved to another track (NOT VALIDATED)" while A-0001 is open (U-0010).
@@ -451,10 +460,10 @@ slot keeps its name in the menus). With what is known now:
 - **New level at a place no event uses.** **Move the whole level to** a free junction of
   the track (the intro and score cameras come along), then adjust the traffic, pickups
   and start there.
-- **New level on a track without Crash events:** works in the emulator as a research
-  prototype ([above](#a-crash-level-on-a-race-only-track-research-prototype)); the editor
-  offers it as an experiment (NOT VALIDATED: the other offline modes on such a track are
-  untested).
+- **New level on another track**, with or without Crash events of its own: works in the
+  emulator as a research prototype
+  ([above](#a-crash-level-on-a-race-only-track-research-prototype)); the editor offers it as
+  an experiment (NOT VALIDATED: the other offline modes on such a track are untested).
 - **Still unknown** (open questions in the ledger): what the rest of resource 3 holds
   (its distance and index tables) and whether the walls are exactly the edges of the
   corridors that are not closed (A-0003); whether the four race gates at resource 0

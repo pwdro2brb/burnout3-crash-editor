@@ -481,8 +481,7 @@ class StartTabTests(NativeEventGuiTests):
         original = window.event
         tab._fill_tracks()
         labels = list(tab._targets)
-        self.assertEqual(labels[1:], ["US_P1_V1 · Kings Of The Road Westbound (no Crash events)",
-                                      "EU_P2_V1 (no Crash events)"])
+        self.assertEqual(labels[1:], ["US_P1_V1 · Kings Of The Road Westbound (no levels)", "EU_P2_V1 (no levels)"])
         host = tt.Host(1, 0x1000, 0x4800, 0x1800)
         here = {"centre": (110.0, 3.8, 30.0), "paths": [0, 1], "used_by": ["x"], "nearest": 0.0, "label": "J0"}
         there = {"centre": (5000.0, 0.0, 0.0), "paths": [20, 21], "used_by": [], "nearest": math.inf, "label": "J0"}
@@ -547,25 +546,60 @@ class StartTabTests(NativeEventGuiTests):
         self.assertIsNone(tab.moved)
         self.assertEqual(tab.grid, self.grid)
 
-    def test_a_level_with_trams_does_not_go_to_another_track(self):
+    def test_a_level_with_trams_goes_to_another_track(self):
         from editor import start_tab
-        from resources.traffic_waves import TRAM_TYPE, TrafficWave, WaveLane, WaveSchedule, WaveVehicle
+        from resources import relocate, track_transfer as tt
+        from resources.traffic_waves import TRAM_GROUP, TRAM_TYPE, TrafficWave, WaveLane, WaveSchedule, WaveVehicle
         tab, window = self.tab, self.window
-        tram = WaveVehicle("TRAM", kind=TRAM_TYPE)
-        window.schedule = WaveSchedule((TrafficWave(0.0, (WaveLane(0, 0, 0.0, 1, (tram,)),)),), (), {"TRAM": 0})
+        tram = WaveVehicle("TSPCCAR3", kind=TRAM_TYPE)
+        window.schedule = WaveSchedule((TrafficWave(0.0, (WaveLane(0, 0, 0.0, 1, (tram,)),)),), (),
+                                       {"TSPCCAR3": TRAM_GROUP})
         window.targets = ["US_P1_V1"]
         tab._fill_tracks()
-        tab.track_choice.set(list(tab._targets)[1])
-        tab.track_chosen()
+        here = {"centre": (110.0, 3.8, 30.0), "paths": [0, 1], "used_by": ["x"], "nearest": 0.0, "label": "J0"}
         there = {"centre": (5000.0, 0.0, 0.0), "paths": [20, 21], "used_by": [], "nearest": math.inf, "label": "J0"}
-        tab._junctions = {"J0": there}
-        tab.junction.set("J0")
-        with patch.object(start_tab.rl, "relocate") as moved:
-            self.assertTrue(tab.entry_note().startswith("⚠ This level has trams"))
+        plan = relocate.Plan(window.schedule, self.grid, {}, [], [], relocate.Mover(here["centre"], there["centre"], 0.0),
+                             ((), 0.0, 0.0))
+        with patch.object(tt, "staged_track", return_value=(b"staged track", tt.Host(1, 0x1000, 0x4800, 0x1800))), \
+                patch.object(start_tab, "read_waves", return_value=window.schedule), \
+                patch.object(tab, "_own_junction", return_value=here), \
+                patch.object(window, "commit_schedule", return_value=True), \
+                patch.object(start_tab.rl, "relocate", return_value=plan) as moved, \
+                patch.object(start_tab.messagebox, "askyesno", return_value=True):
+            tab.track_choice.set(list(tab._targets)[1])
+            tab.track_chosen()
+            tab._junctions = {"J0": there}
+            tab.junction.set("J0")
+            self.assertIsNone(tab._transfer_problem())
             tab.move_level()
-        moved.assert_not_called()
-        self.assertIn("trams", window.status.get())
-        self.assertIsNone(tab.moved)
+        moved.assert_called_once()
+        self.assertEqual(tab.moved.track, "US_P1_V1")
+
+    def test_tracks_with_levels_are_offered_after_those_without(self):
+        from types import SimpleNamespace
+        tab, window = self.tab, self.window
+        window.targets = ["EU_C2_V1", "US_P1_V1", "AS_C1_V1", "EU_P2_V1"]
+        others = {f"k{n}": SimpleNamespace(track=track) for n, track in enumerate(("EU_C2_V1", "EU_C2_V1", "AS_C1_V1"))}
+        with patch.object(window, "events", {**window.events, **others}):
+            tab._fill_tracks()
+        self.assertEqual(list(tab._targets)[1:], ["US_P1_V1 (no levels)", "EU_P2_V1 (no levels)",
+                                                  "EU_C2_V1 (2 levels)", "AS_C1_V1 (1 level)"])
+
+    def test_the_junctions_of_another_tracks_levels_are_marked(self):
+        from editor import start_tab
+        from types import SimpleNamespace
+        tab, window = self.tab, self.window
+        other = SimpleNamespace(track="EU_C2_V1")
+        with patch.object(window, "events", {**window.events, "k": other}), \
+                patch.object(window, "roads_of", return_value={"paths": []}), \
+                patch.object(start_tab, "bgd_path") as path, \
+                patch.object(start_tab.jn, "find_junctions", return_value=["J0"]), \
+                patch.object(start_tab.jn, "event_spots", return_value=["spot"]) as spots:
+            path.return_value.read_bytes.return_value = b"EU_C2_V1 file"
+            self.assertEqual(tab._places("EU_C2_V1"), (["J0"], ["spot"]))
+            self.assertEqual(spots.call_args.args, (b"EU_C2_V1 file", [other]))
+            self.assertEqual(tab._places("US_P1_V1"), (["J0"], []))      # a track without levels
+            self.assertEqual(spots.call_count, 1)
 
     def test_the_junction_note_names_the_road_in_or_warns_about_the_barrier(self):
         from editor import start_tab
@@ -964,13 +998,13 @@ class NativeModelEditTests(unittest.TestCase):
         self.assertNotIn("TSPCCAR3", window.schedule.models)   # the waves no longer see it
         self.assertFalse(window.models.exists("h/0"))
 
-    def test_a_level_moved_to_another_track_does_not_take_the_tram(self):
+    def test_a_level_moved_to_another_track_can_take_the_tram(self):
         from dataclasses import replace
         window = self.window
         window.event = replace(window.event, track="EU_P2_V1")
-        self.assertFalse(window.add_model("TSPCCAR3"))
-        self.assertIn("moving a level does not carry trams", window.status.get())
-        self.assertEqual(window.additions, ())
+        self.assertTrue(window.add_model("TSPCCAR3"))
+        self.assertEqual(window.additions, ("TSPCCAR3",))
+        self.assertIn("The tram (TSPCCAR3) is now loaded", window.status.get())
 
     def test_declining_the_addition_keeps_the_vehicle(self):
         window = self.window

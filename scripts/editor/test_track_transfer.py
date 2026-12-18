@@ -189,6 +189,14 @@ def level_track():
     return sg.write_grid(bytes(data), LEVEL, LEVEL_GRID)
 
 
+def with_tram(level):
+    """``level`` (level_track) whose traffic block header loads the tram, as in 13 of the 100 Crash events."""
+    data = bytearray(level)
+    struct.pack_into("<Q", data, levels.EVENT + 0x10, encode_identifier(tw.TRAM_MODEL))
+    data[levels.EVENT + 0xB5:levels.EVENT + 0xB7] = bytes((0x04, 1))
+    return bytes(data)
+
+
 def level_schedule():
     """The level's waves at test_relocate's old junction: queues on roads 0 and 1, speeds on roads 0, 2 and 5."""
     car = places.car
@@ -227,20 +235,34 @@ class TrackTransferTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "header"):
             tt.find_host(self.track[:0x2000])
 
-    def test_levels_with_trams_or_header_models_are_refused(self):
-        schedule = tw.read_waves(self.level, levels.EVENT)
-        tt.check_level(self.level, levels.EVENT, schedule)
-        for offset, value in ((0xB4, 3), (0x08, 1)):
-            edited = bytearray(self.level)
-            struct.pack_into("<I", edited, levels.EVENT + offset, value)
-            with self.assertRaisesRegex(ValueError, "extra models"):
-                tt.check_level(bytes(edited), levels.EVENT, schedule)
-        wave = schedule.waves[0]
-        lane = wave.lanes[0]
-        lane = replace(lane, vehicles=lane.vehicles + (replace(lane.vehicles[0], kind=tw.TRAM_TYPE),))
-        trams = replace(schedule, waves=(replace(wave, lanes=(lane,) + wave.lanes[1:]),) + schedule.waves[1:])
-        with self.assertRaisesRegex(ValueError, "trams"):
-            tt.check_level(self.level, levels.EVENT, trams)
+    def test_a_twin_online_race_stage_is_refused(self):
+        # EU_C1_V2 lists the online race twice with the same block: the level's block would belong to two
+        # stages, which the editor's block reader (native_traffic) refuses.
+        twin = bytearray(self.track) + bytearray(0x800)
+        struct.pack_into("<I", twin, tt.DIRECTORY, 3)
+        struct.pack_into("<Q", twin, tt.HEADER_KEYS + 16, encode_identifier(tt.HOST_KEY))
+        struct.pack_into("<I", twin, tt.STAGE_POINTERS + 8, 0x6000)
+        twin[0x6000:0x6800] = self.track[0x1000:0x1800]
+        with self.assertRaisesRegex(ValueError, "shares its traffic block"):
+            tt.find_host(bytes(twin))
+
+    def test_the_levels_header_models_go_with_it(self):
+        self.assertEqual(tt.level_header(self.level, levels.EVENT), (bytes(0x28), bytes((7, 0, 0, 0))))
+        self.assertEqual(self.staged[HOST_BLOCK:HOST_BLOCK + 0x28], bytes(0x28))
+        tram = with_tram(self.level)
+        header = tt.level_header(tram, levels.EVENT)
+        block = tt.crash_block(self.track[self.host.block:self.host.block + self.host.room],
+                               read_groups(tram, levels.EVENT), self.host.room - tt.SECTOR, header)
+        staged = tt.host_stage(self.track, self.host, tram, LEVEL, TRACK, KEY, block)
+        self.assertEqual(tw.header_models(staged, HOST_BLOCK), (tw.TRAM_MODEL,))
+        self.assertEqual(tw.read_waves(staged, HOST_BLOCK).models[tw.TRAM_MODEL], tw.TRAM_GROUP)
+        self.assertEqual(staged[HOST_BLOCK + 0xB4:HOST_BLOCK + 0xB8], bytes((7, 0x04, 1, 0)))
+        # Only headers like those of the 100 Crash blocks: flags 7, each loaded model's bit and ID, the count.
+        for offset, value in ((0xB4, 3), (0xB6, 2), (0xB7, 1), (0xB5, 0x06), (0x08, 1)):
+            edited = bytearray(tram)
+            edited[levels.EVENT + offset] = value
+            with self.assertRaisesRegex(ValueError, "header is not one the research covers"):
+                tt.level_header(bytes(edited), levels.EVENT)
 
     def test_the_crash_block_keeps_the_tracks_traffic_sources_without_race_traffic(self):
         block = self.staged[HOST_BLOCK:HOST_BLOCK + HOST_ROOM - tt.SECTOR]
@@ -559,8 +581,8 @@ class TransferExportTests(unittest.TestCase):
         trams = replace(self.plan.schedule, waves=(replace(self.plan.schedule.waves[0],
                                                            lanes=(tram,) + self.plan.schedule.waves[0].lanes[1:]),)
                         + self.plan.schedule.waves[1:])
-        with self.assertRaisesRegex(ValueError, "trams"):
-            self.prepare(waves=trams)
+        with self.assertRaisesRegex(ValueError, "not loaded by this event as a tram"):
+            self.prepare(waves=trams)      # the level does not load the tram: add it in Models and goals
         with self.assertRaisesRegex(ValueError, "keeps its own start grid"):
             self.prepare(start_grid_from=self.event)
         with self.assertRaisesRegex(ValueError, "already on that track"):
@@ -572,6 +594,39 @@ class TransferExportTests(unittest.TestCase):
                                       dict(waves=self.plan.schedule, **options)),
                                      (other, read_groups(self.level, levels.EVENT), None, options)])
 
+    def test_the_tram_goes_with_the_level_or_is_added_there(self):
+        from resources.crash_events import bgd_path
+        schedule = self.plan.schedule
+        lane = schedule.waves[0].lanes[0]
+        lane = replace(lane, vehicles=(replace(lane.vehicles[0], model=tw.TRAM_MODEL, kind=tw.TRAM_TYPE),)
+                       + lane.vehicles[1:])
+        first = replace(schedule.waves[0], lanes=(lane,) + schedule.waves[0].lanes[1:])
+        trams = replace(schedule, waves=(first,) + schedule.waves[1:],
+                        models={**schedule.models, tw.TRAM_MODEL: tw.TRAM_GROUP})
+        track = self.names[bgd_path(self.root, "US_P1_V1")]
+        # Added once the level is on the new track (Models and goals), as on its own track.
+        changes = self.prepare(waves=trams, model_additions=(tw.TRAM_MODEL,))
+        self.assertEqual(tw.header_models(changes[track][1], HOST_BLOCK), (tw.TRAM_MODEL,))
+        self.assertEqual(tw.read_waves(changes[track][1], HOST_BLOCK).waves, trams.waves)
+        # Loaded by the level on its own track: the move carries it.
+        bgd_path(self.root, "US_C1_V1").write_bytes(with_tram(self.level))
+        changes = self.prepare(waves=trams)
+        self.assertEqual(tw.header_models(changes[track][1], HOST_BLOCK), (tw.TRAM_MODEL,))
+        self.assertEqual(tw.read_waves(changes[track][1], HOST_BLOCK).waves, trams.waves)
+
+    def test_the_level_goes_next_to_the_tracks_own_edited_levels(self):
+        from resources.crash_events import bgd_path
+        track = self.names[bgd_path(self.root, "US_P1_V1")]
+        edited = bytearray(race_track())
+        edited[0x3000:0x3010] = b"\x5A" * 0x10        # an edit of the track's own level, earlier in the export
+        current = {track: bytes(edited)}
+        event = tt.stage_for_export(self.root, self.event, "US_P1_V1", (), current)
+        self.assertEqual(current[track][0x3000:0x3010], b"\x5A" * 0x10)
+        self.assertEqual(tt.directory(current[track])[0], (RACE_KEY, KEY))
+        self.assertEqual((event.track, event.bgd_stage_offset, event.event_offset), ("US_P1_V1", 0x1000, HOST_BLOCK))
+        with self.assertRaisesRegex(ValueError, "takes only one"):
+            tt.stage_for_export(self.root, replace(self.event, key="1G0008EUC3V1"), "US_P1_V1", (), current)
+
     def test_the_export_folder_takes_the_new_track_and_prgdata(self):
         import tempfile
         from resources.native_edit import export_resources
@@ -582,7 +637,13 @@ class TransferExportTests(unittest.TestCase):
                 self.assertEqual((folder / rel).read_bytes(), after)
 
     def test_tracks_a_level_can_move_to_and_their_names(self):
-        self.assertEqual(tt.transfer_targets(self.root), ["US_P1_V1"])   # US_C1_V1 has a Crash event
+        from resources.crash_events import bgd_path
+        self.assertEqual(tt.transfer_targets(self.root), ["US_P1_V1"])   # US_C1_V1 has no online race stage
+        crash = bytearray(race_track())                                    # a track with a Crash level of its own
+        struct.pack_into("<Q", crash, tt.HEADER_KEYS, encode_identifier("1G0042USC1V2"))
+        bgd_path(self.root, "US_C1_V2").parent.mkdir(parents=True, exist_ok=True)
+        bgd_path(self.root, "US_C1_V2").write_bytes(bytes(crash))
+        self.assertEqual(tt.transfer_targets(self.root), ["US_C1_V2", "US_P1_V1"])
         self.assertEqual(tt.variant_names(self.root), {})               # an executable without the track table
         exe = bytearray(tt.VARIANT_LABELS + 4 * tt.VARIANT_COUNT)
         text = bytearray(0x10 + 8 + 0x40)
