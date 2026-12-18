@@ -1,4 +1,4 @@
-"""Put a Crash level on a track that has no Crash events (experimental: NOT VALIDATED).
+"""Put a Crash level on another track, with or without Crash events of its own (experimental: NOT VALIDATED).
 
 Status: in PCSX2, Single Event > Crash loaded level 65 (T-boned) moved to Continental Run
 (EU_P2_V1) on that track and it played, first with the executable patch below written into
@@ -18,9 +18,11 @@ the multiplayer Crash setup and other menus make the track out of the key's own 
 (FUN_003e8fc0, see the executable patch below). So moving a slot to another track means: a stage
 with the slot's key in that track's file, the new track in both pairs, and the patched lookup.
 
-A track without Crash events has only race stages and no free sectors, so the level takes
-the place of the online single-race stage (header key ``ONSGRCF``), whose traffic block is
-its own on most of these tracks. ASSUMPTION A-0001: offline play never loads that stage.
+The track files have no free sectors, so the level takes the place of the track's online
+single-race stage (header key ``ONSGRCF``). On 33 of the 36 tracks that stage's traffic block is
+its own: the 18 tracks with Crash events, whose own levels stay as they are, and 15 of the 18
+without (``find_host``). A track takes one moved level. ASSUMPTION A-0001: offline play never
+loads that stage.
 
 The stage gets the level's own descriptor fields (racer table, goals, Crashbreaker count,
 one car, one lap) and two new resources in the room of its old traffic block:
@@ -29,8 +31,9 @@ one car, one lap) and two new resources in the room of its old traffic block:
   (``crash_block``): the track's own traffic sources, junction table (``+0x44``) and the
   ``+0xAC`` list; the first wave lists every source lane with the race speeds but no
   ambient traffic (its spawn rates are zero and its spawn lists empty, as in all 100 Crash
-  events), the race-only tables are empty, and the model lists are the level's. The
-  level's waves are then placed on the track's roads around the chosen junction
+  events), the race-only tables are empty, and the model lists and the header models (the
+  tram, or a train no wave uses: docs/trams-and-trains.md) are the level's. The level's
+  waves are then placed on the track's roads around the chosen junction
   (resources/relocate.py with ``new_roads``/``new_schedule``);
 * the level's **resource 0** (start, pickups, ramps, race gates) in the last sector,
   moved to the new place.
@@ -58,7 +61,7 @@ from editor.catalog import decode_identifier, encode_identifier
 from resources.camera_paths import after_key, follow_rail, move_camera  # noqa: F401 (a transfer sets both cameras)
 from resources.crash_events import bgd_path, stagehed_path
 from resources.native_traffic import read_groups
-from resources.traffic_waves import TRAM_TYPE, read_waves
+from resources.traffic_waves import HEADER_COUNT, HEADER_FLAGS, HEADER_MODELS
 
 SECTOR = 0x800
 HEADER_KEYS = 0x8
@@ -74,7 +77,8 @@ HOST_KEY = "ONSGRCF"            # ASSUMPTION A-0001: the online single-race stag
 BLOCK_VERSION = 8
 BLOCK_HEADER = 0xC0
 WAVE_SIZE = 0x58
-CRASH_FLAGS = 7                 # +0xB4 in 77 of the 100 Crash blocks: no header models (races: 2 or 3)
+CRASH_FLAGS = 7                 # byte +0xB4 of all 100 Crash blocks (races: 2 or 3)
+HEADER_IDS = 0x28               # the five model IDs of the header models, at the start of a block
 GROUP_RECORD = struct.Struct("<Q4I")
 GROUP_AUX = (100, 0, 1, 0)
 PHYSICAL_ORDER = (0, 1, 3, 4, 2, 5)
@@ -119,7 +123,8 @@ class Host:
 
 
 def find_host(bgd: bytes) -> Host:
-    """The online race stage, if its traffic block is its own (no other resource overlaps it)."""
+    """The online race stage, if its traffic block is its own (no other resource overlaps it). EU_C1_V2 lists
+    the online race twice with the same block, which would then belong to two stages: it is refused."""
     keys, pointers = directory(bgd)
     wanted = encode_identifier(HOST_KEY)  # ASSUMPTION A-0001
     if wanted not in keys:
@@ -139,14 +144,18 @@ def find_host(bgd: bytes) -> Host:
                      "block with another stage.")
 
 
-def check_level(level_bgd: bytes, event_offset: int, schedule) -> None:
-    """Refuse a level that needs what ``crash_block`` does not carry: header models or trams."""
-    if (_u32(level_bgd, event_offset + 0xB4) != CRASH_FLAGS
-            or any(level_bgd[event_offset:event_offset + 0x28])):
-        raise ValueError("This level loads extra models in its traffic block header (like a tram), which "
-                         "moving it to another track does not carry yet.")
-    if any(v.kind == TRAM_TYPE for wave in schedule.waves for lane in wave.lanes for v in lane.vehicles):
-        raise ValueError("This level has trams, which moving it to another track does not carry yet.")
+def level_header(level_bgd: bytes, event_offset: int) -> tuple[bytes, bytes]:
+    """The header models of the level's traffic block, for ``crash_block``: the five model IDs at the
+    start of the block and the four bytes at +0xB4 (the Crash flags, which IDs the game loads, how many)."""
+    models = bytes(level_bgd[event_offset:event_offset + HEADER_IDS])
+    flags = bytes(level_bgd[event_offset + 0xB4:event_offset + 0xB8])
+    loaded = [offset for bit, offset in HEADER_MODELS if flags[HEADER_FLAGS - 0xB4] & bit]
+    if (len(models) != HEADER_IDS or len(flags) != 4 or flags[0] != CRASH_FLAGS or flags[3]
+            or flags[HEADER_COUNT - 0xB4] != len(loaded)
+            or any((offset in loaded) != any(models[offset:offset + 8]) for _bit, offset in HEADER_MODELS)):
+        raise ValueError("This level's traffic block header is not one the research covers, so the level "
+                         "cannot move to another track.")
+    return models, flags
 
 
 class _Writer:
@@ -163,13 +172,14 @@ class _Writer:
         return start
 
 
-def crash_block(race: bytes, models, size: int) -> bytes:
+def crash_block(race: bytes, models, size: int, header=None) -> bytes:
     """A Crash traffic block of ``size`` bytes for the track of the race block ``race``.
 
     It keeps the track's traffic sources (their flags cleared, as in every Crash event),
     the ``+0x44`` table and the ``+0xAC`` list, and one wave that lists every source lane
     with the race speeds and the race ``+0x28`` records but no ambient traffic and no
-    lanes. ``models`` are the six model lists to load. Everything else is empty.
+    lanes. ``models`` are the six model lists to load and ``header`` (``level_header``) the
+    header models, such as the tram (None: none). Everything else is empty.
     """
     if len(race) < BLOCK_HEADER or _u32(race, 0x28) != BLOCK_VERSION:
         raise ValueError("Unsupported traffic block version.")
@@ -177,7 +187,7 @@ def crash_block(race: bytes, models, size: int) -> bytes:
         raise ValueError("Give the six model lists.")
     w = _Writer(size)
     head = bytearray(race[:BLOCK_HEADER])
-    head[0x00:0x28] = bytes(0x28)   # no header models (trams and the like)
+    head[:HEADER_IDS], flags = header or (bytes(HEADER_IDS), struct.pack("<I", CRASH_FLAGS))
     empty = BLOCK_HEADER            # any in-block offset is valid for an empty array
 
     def copy(pointer, count, stride, align=16):
@@ -223,7 +233,7 @@ def crash_block(race: bytes, models, size: int) -> bytes:
     struct.pack_into("<2I", head, 0x9C, empty, 0)    # the Crash points list: none (2 original events have none)
     listed = _u32(race, 0xB0)
     struct.pack_into("<2I", head, 0xAC, copy(_u32(race, 0xAC), listed, 0x20), listed)
-    struct.pack_into("<I", head, 0xB4, CRASH_FLAGS)
+    head[0xB4:0xB8] = flags
     w.data[:BLOCK_HEADER] = head
     return bytes(w.data)
 
@@ -430,37 +440,38 @@ def variant_names(root) -> dict:
 
 
 def transfer_targets(root) -> list[str]:
-    """The track variants a level can move to: those with no Crash events of their own whose
-    online race stage has a traffic block of its own (find_host)."""
+    """The track variants a level can move to: those whose online race stage can hold it (find_host),
+    with or without Crash events of their own."""
     targets = []
     for path in sorted((Path(root) / "TRACKS").glob("*/*/GAMEDATA.BGD")):
         track = f"{path.parent.parent.name}_{path.parent.name}"
         if not TRACK_ID.fullmatch(track):
             continue
         try:
-            data = path.read_bytes()
-            if any(decode_identifier(key).startswith("1G") for key in directory(data)[0]):
-                continue
-            find_host(data)
+            find_host(path.read_bytes())
         except (OSError, ValueError, struct.error):
             continue
         targets.append(track)
     return targets
 
 
-def staged_track(root, event, track: str) -> tuple[bytes, Host]:
+def staged_track(root, event, track: str, target: bytes | None = None) -> tuple[bytes, Host]:
     """(``track``'s file with its online race stage holding ``event``'s level as the level is on
-    disk, the host stage). The level's edits (waves, start, models, goals) go on top of it."""
+    disk, the host stage). The level's edits (waves, start, models, goals) go on top of it.
+    ``target`` is the track's file when other levels were already edited in it (default: as on disk)."""
     if track == event.track:
         raise ValueError("The level is already on that track.")
     level = bgd_path(root, event.track).read_bytes()
-    target = bgd_path(root, track).read_bytes()
-    if any(decode_identifier(key).startswith("1G") for key in directory(target)[0]):
-        raise ValueError(f"{track} has Crash events of its own; a level can only go to a track without them.")
+    if target is None:
+        target = bgd_path(root, track).read_bytes()
+    if encode_identifier(event.key) in directory(target)[0]:
+        # The level's own track, opened from an ISO where the level is on another one: two stages with
+        # one key, and the game would load the first.
+        raise ValueError("This level's original stage is still in that track's file, so it cannot go there "
+                         "from this ISO. Open the original ISO to edit the level on its own track.")
     host = find_host(target)
-    check_level(level, event.event_offset, read_waves(level, event.event_offset))
     block = crash_block(target[host.block:host.block + host.room], read_groups(level, event.event_offset),
-                        host.room - SECTOR)
+                        host.room - SECTOR, level_header(level, event.event_offset))
     staged = host_stage(target, host, level, event.bgd_stage_offset, encode_identifier(track),
                         encode_identifier(event.key), block)
     return staged, host
@@ -471,27 +482,29 @@ def hosted_event(event, track: str, host: Host):
     return replace(event, track=track, bgd_stage_offset=host.descriptor, event_offset=host.block)
 
 
-def stage_for_export(root, event, track: str, movers, current: dict, schedule=None):
+def stage_for_export(root, event, track: str, movers, current: dict):
     """Put ``event``'s level on ``track`` for an export and return the event as it is found there.
 
     ``current`` (relative path -> bytes, as resources/native_edit.prepare_changes chains files)
     receives ``track``'s file with the level's stage (its race gates moved and turned by
     ``movers``, every move of "Move the whole level" in order), STAGEHED.BIN and PRGDATA.BIN
     with the slot's pair naming ``track``, and the executable with the patched track lookup
-    (patch_track_lookup). ``schedule``, the waves the export will write, must have no trams.
-    ASSUMPTION A-0001: the stage it takes is not used offline. ASSUMPTION A-0002: the Crash
-    menus then load ``track``.
+    (patch_track_lookup). The track's own levels may already be edited in ``current``: the
+    level's stage goes next to them. ASSUMPTION A-0001: the stage it takes is not used offline.
+    ASSUMPTION A-0002: the Crash menus then load ``track``.
     """
-    if schedule is not None and any(v.kind == TRAM_TYPE for wave in schedule.waves for lane in wave.lanes
-                                    for v in lane.vehicles):
-        raise ValueError("This level has trams, which moving it to another track does not carry yet.")
-    staged, host = staged_track(root, event, track)
-    for mover in movers:
-        staged = move_gates(staged, host.grid_offset, mover)
     root = Path(root)
     track_rel = bgd_path(root, track).relative_to(root).as_posix()
-    if track_rel in current:
-        raise ValueError(f"Two levels are moved to {track}; a track takes only one.")
+    target = current.get(track_rel)
+    if target is not None:
+        find_host(bgd_path(root, track).read_bytes())   # (says why when the track never had a stage to take)
+        try:
+            find_host(target)
+        except ValueError:
+            raise ValueError(f"Two levels are moved to {track}; a track takes only one.") from None
+    staged, host = staged_track(root, event, track, target)
+    for mover in movers:
+        staged = move_gates(staged, host.grid_offset, mover)
     stage_rel = stagehed_path(root).relative_to(root).as_posix()
     stage = current.get(stage_rel) or stagehed_path(root).read_bytes()
     progression = current.get(PRGDATA) or (root / PRGDATA).read_bytes()

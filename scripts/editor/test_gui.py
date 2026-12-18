@@ -159,6 +159,19 @@ class InterfaceContractTests(unittest.TestCase):
         self.assertEqual(app.resume_button.options['state'], 'normal')
         self.assertNotIn('Esc', app.instructions_text.get())
 
+    def test_the_pine_note_shows_until_a_connection_works(self):
+        for words in ('PINE', '28011', '1.7.2521', 'EnablePINE=enabled', '[EmuCore]', 'Show Advanced Settings',
+                      'PINE Settings', 'does not need PINE'):
+            self.assertIn(words, gui.PINE_NOTE)
+        app = app_shell()
+        app.pine_label = Mock()
+        app.connected = False
+        app._update_controls()
+        app.pine_label.grid.assert_called_once()
+        app.connected = True
+        app._update_controls()
+        app.pine_label.grid_remove.assert_called_once()
+
     def test_pause_actions_use_the_controller_worker_path(self):
         app = app_shell()
         app.emulator_control = True

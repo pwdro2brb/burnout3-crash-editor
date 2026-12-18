@@ -76,7 +76,10 @@ format and the evidence behind it.
   `DATA` and `TRACKS` (any ISO9660 extractor works). Keep the matching ISO to build
   edited copies.
 - For live editing: **PCSX2 1.7.2521** with PINE enabled (`EnablePINE=enabled` in the
-  `[EmuCore]` section of `inis/PCSX2_vm.ini`). Use a separate test installation.
+  `[EmuCore]` section of `inis/PCSX2_vm.ini`). Use a separate test installation. Newer
+  PCSX2 versions have it under **Tools → Show Advanced Settings**, then **Settings →
+  Advanced → PINE Settings → Enable** (slot 28011); the editor was not tried with them.
+  Editing the disc needs no emulator.
 - Optional, for research only: Ghidra with the Emotion Engine Reloaded extension
   (`r5900:LE:32:default`). The research used Ghidra 12.2, JDK 25 and extension v2.1.39.
 
@@ -124,8 +127,10 @@ python -B scripts/editor/run_editor.py
    game's red barrier stays behind it, and it starts and drives inside the roads the game
    leaves open, with room ahead before the glowing walls that close the other roads (the
    note under the list names the road it takes, or says why no road can be used).
-   **Experimental, not validated:** the **track** list also offers the 15 tracks without
-   Crash events (most M and P tracks, and AS_C1_V2); the level then takes that track's online
+   **Experimental, not validated:** the **track** list also offers 32 other tracks: first
+   the 15 without Crash events (the M and P tracks but EU_M1_V1 and US_P2_V1, and
+   AS_C1_V2), then the 18 with levels of their own, which stay as they are.
+   A track takes one moved level, trams included; the level takes that track's online
    single-race stage and leaves its own track, and the export patches the game's executable
    so that Single Event loads the new track (PCSX2 still recognises the game, so its patches
    and cheats apply). Only the offline single race on such a track was checked; Road Rage,

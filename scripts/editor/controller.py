@@ -441,7 +441,8 @@ class EditorController:
             self.client.connect()
             identity = self._identity()
         except PineTransportError:
-            raise EditorError('Could not connect. Open the test session with PINE enabled and load the game.')
+            raise EditorError(f'Could not connect to PCSX2 on local port {self.port}. Turn on PINE in the emulator '
+                              '(the note under Connect says how), load the game and try again.')
         except PineRemoteError:
             raise EditorError('The emulator has not made the game available yet. Finish loading and try again.')
         if self.unsafe:

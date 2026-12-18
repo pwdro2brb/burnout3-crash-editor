@@ -22,8 +22,9 @@ not work as traffic on a road. This page gives the evidence.
   replacement keeps the count, so the tram cannot be added there yet.
 - Level patches carry the tram with the rest of the level: its bytes are in the level's
   traffic block.
-- Not yet: a level moved to **another track** cannot have trams. The editor refuses to add
-  the tram to it, and refuses to move a level whose waves use trams.
+- A level moved to **another track** takes its header models with it (the tram, or a train
+  no wave uses), and the tram can be added to it there as on its own track (experimental,
+  like every move to another track).
 
 ## The six special vehicles
 

@@ -22,6 +22,14 @@ from editor.app_paths import home
 
 
 EXPORT_DIRECTORY = home() / 'outputs' / 'events'
+# Shown until the editor connects. The 1.7.2521 setting was checked in the researched install; the menu path of
+# newer PCSX2 versions comes from PCSX2's source (pcsx2-qt: Tools > Show Advanced Settings; Settings > Advanced >
+# PINE Settings, EmuCore/EnablePINE and EmuCore/PINESlot) and was not tried with this editor.
+PINE_NOTE = ('⚠ Live editing (Connect) needs PINE turned on in PCSX2, on local port 28011; it was tested only '
+             'with PCSX2 1.7.2521. There: close PCSX2, set EnablePINE=enabled under [EmuCore] in '
+             'inis/PCSX2_vm.ini and start it again. Newer PCSX2: Tools > Show Advanced Settings, then '
+             'Settings > Advanced > PINE Settings > Enable (Slot 28011). Editing the disc (Waves & models) '
+             'does not need PINE.')
 PROJECT_DIRECTORY = home() / 'outputs' / 'projects'
 NOMINAL_KMH_PER_CONTROL = 1.609344
 
@@ -299,7 +307,7 @@ class EditorApp:
         self.player: dict[str, Any] | None = None
         self.jobs: queue.Queue[Any] = queue.Queue()
         self.results: queue.Queue[Any] = queue.Queue()
-        self.status = tk.StringVar(value='Connect to the emulator with an event loaded.')
+        self.status = tk.StringVar(value='Turn on PINE in PCSX2 (see the note above), load an event and click Connect.')
         self.pending_text = tk.StringVar(value='')
         self.connection_text = tk.StringVar(value='Not connected')
         self.core_text = tk.StringVar(value='')
@@ -392,6 +400,9 @@ class EditorApp:
         self.core_label.grid(row=0, column=1, sticky='w', padx=(8, 0))
         ttk.Label(strip, textvariable=self.instructions_text, style='CardMuted.TLabel', wraplength=700).grid(
             row=1, column=0, columnspan=4, sticky='w', pady=(8, 0))
+        self.pine_label = ttk.Label(strip, text=PINE_NOTE, style='Warning.TLabel', wraplength=820, justify='left')
+        self.pine_label.grid(row=2, column=0, columnspan=4, sticky='w', pady=(6, 0))
+        strip.bind('<Configure>', lambda e: self.pine_label.configure(wraplength=max(400, e.width - 40)), add='+')
         controls = ttk.Frame(strip, style='Card.TFrame')
         controls.grid(row=0, column=3, sticky='e')
         self.emulator_controls = ttk.Frame(controls, style='Card.TFrame')
@@ -1415,6 +1426,11 @@ class EditorApp:
             self.secondary_box.configure(state='readonly' if can_reference
                 and self._chosen_model().get('kind') == 'truck' else 'disabled')
         self.table.configure(selectmode='extended' if idle and profile_valid else 'none')
+        if hasattr(self, 'pine_label'):   # how to turn on PINE, until a connection works
+            if self.connected:
+                self.pine_label.grid_remove()
+            else:
+                self.pine_label.grid()
         if hasattr(self, 'emulator_controls'):
             supported = bool(self.connected and self.emulator_control and not self.closed)
             if supported:

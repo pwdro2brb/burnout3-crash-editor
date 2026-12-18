@@ -1,6 +1,7 @@
 """The "Start and pickups" tab: the car's start, the bonus pickups and the ramps of an event."""
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, replace
 import math
 import struct
@@ -16,19 +17,20 @@ from resources import stream_sections as ss
 from resources import track_transfer as tt
 from resources import track_walls as tw
 from resources.crash_events import bgd_path
-from resources.traffic_waves import TRAM_TYPE, read_waves, write_waves
+from resources.traffic_waves import read_waves, write_waves
 
 HELP = ("Where the car starts, the bonus pickups and the ramps of this event. Select a row, click "
         "\"Place on map\" and click a road: pickups float above it, the start and ramps face along "
         "it (Flip turns them around). Pickups in grey do not appear in a normal Crash. \"Move the whole "
         "level\" takes the start, pickups, ramps, traffic and the intro and score cameras to another junction "
         "(green rings: no level there) or to any spot of a road (\"Road spot\", then click the road), on this "
-        "track or, experimentally, on a track without Crash events.")
+        "track or, experimentally, on another one, with or without levels of its own.")
 # ASSUMPTION A-0001 (resources/track_transfer.py): the online single-race stage a moved level takes is not used
 # offline. Only the offline single race on such a track was checked, so the editor says so wherever it offers it.
 # ASSUMPTION A-0002 (resources/track_transfer.py): with the patched track lookup the Crash menus load the slot's track.
-OTHER_TRACK = ("It takes the place of that track's online single-race stage, so the track holds only this level, "
-               "and the level leaves its own track (Undo all brings it back). The export also patches the game's "
+OTHER_TRACK = ("It takes the place of that track's online single-race stage, so a track takes one moved level (the "
+               "levels it already has stay as they are), and the level leaves its own track (Undo all brings it "
+               "back). The export also patches the game's "
                "executable so that Single Event loads the level's new track (its CRC stays the same, so PCSX2 "
                "patches and cheats for the game still apply). Experimental, NOT VALIDATED: the editor assumes "
                "offline play never loads that stage; only the offline single race on such a track was checked, so "
@@ -228,18 +230,21 @@ class StartTab:
         self.refresh()
 
     def _fill_tracks(self):
-        """The tracks "Move the whole level" offers: the one the level is on, then the tracks without
-        Crash events whose online race stage can hold it (no other edited level went there)."""
+        """The tracks "Move the whole level" offers: the one the level is on, then the others whose online
+        race stage can hold it (no other edited level went there), first those without levels."""
         window, event = self.window, self.event
         self._targets = {}
         if event is not None:
             own = window.events.get(event.key, event).track
             taken = {draft[8].track for key, draft in getattr(window, "drafts", {}).items()
                      if key != event.key and len(draft) > 8 and draft[8] is not None and draft[8].track}
+            levels = Counter(other.track for other in window.events.values())
             self._targets[f"{window.track_label(event.track)} (the level is on it)"] = None
-            for track in getattr(window, "targets", ()):
+            for track in sorted(getattr(window, "targets", ()), key=lambda name: levels[name] > 0):
                 if track not in (event.track, own) and track not in taken:
-                    self._targets[f"{window.track_label(track)} (no Crash events)"] = track
+                    count = levels[track]
+                    has = f"{count} level{'s' if count > 1 else ''}" if count else "no levels"
+                    self._targets[f"{window.track_label(track)} ({has})"] = track
         labels = list(self._targets)
         self.track_choice.configure(values=labels)
         self.track_choice.set(labels[0] if labels else "")
@@ -332,7 +337,7 @@ class StartTab:
         return self.window.roads_of(self.target_track)
 
     def _places(self, track=None):
-        """(junctions, other levels' spots) of ``track`` (None: the track the level is on)."""
+        """(junctions, its levels' spots) of ``track`` (None: the track the level is on)."""
         roads = (getattr(self.window, "roads", None) or {}) if track is None else self.window.roads_of(track)
         name = self.event.track if track is None else track
         key = (name, id(roads))
@@ -340,8 +345,13 @@ class StartTab:
             same_track = [e for e in self.window.events.values() if e.track == name]
             try:
                 found = jn.find_junctions(roads)
-                spots = jn.event_spots(self.track, same_track) if track is None else []
-            except (ValueError, struct.error, KeyError):
+                if track is None:
+                    spots = jn.event_spots(self.track, same_track)
+                elif same_track:   # another track's own levels, as they are on disk
+                    spots = jn.event_spots(bgd_path(self.window.game, name).read_bytes(), same_track)
+                else:
+                    spots = []
+            except (OSError, ValueError, struct.error, KeyError):
                 found, spots = [], []
             self._junction_cache[key] = (found, spots)
         return self._junction_cache[key]
@@ -397,8 +407,6 @@ class StartTab:
         window = self.window
         if window.schedule is None:
             return window.wave_error or "This event's traffic waves cannot be edited."
-        if any(v.kind == TRAM_TYPE for wave in window.schedule.waves for lane in wave.lanes for v in lane.vehicles):
-            return "This level has trams, which moving it to another track does not carry yet."
         try:
             self._staged(self.target_track)
         except (OSError, ValueError, struct.error) as exc:
@@ -650,7 +658,7 @@ class StartTab:
 
     def move_level(self):
         """Move the start, pickups, ramps and traffic waves to another junction or road spot, of this
-        track or of the chosen track without Crash events."""
+        track or of the chosen one."""
         window = self.window
         target = self._junctions.get(self.junction.get())
         if self.grid is None or target is None:
