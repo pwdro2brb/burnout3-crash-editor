@@ -1,7 +1,8 @@
 # Many vehicles and experimental tests
 
 Investigation started on 13/11/2026 and updated on 14/11/2026, for Burnout 3 USA
-on PCSX2 1.7.2521.
+on PCSX2 1.7.2521. In December 2026 the code gave the reason for the limit of 64 crashed
+vehicles: [the table of 64 crashed vehicles](#the-table-of-64-crashed-vehicles).
 
 ## What the error says
 
@@ -35,9 +36,8 @@ separate observations of crash physics and rendering, with no instrumented captu
 yet of which resource ran out. Cabs, trailers, the player and other bodies are not
 assumed to use a single slot per visually counted vehicle.
 
-That range makes the 64-record structure below a stronger hypothesis for the
-conversion to crash physics, but it does not replace identifying the allocator and
-counting occupancy during the failure.
+That range fits the [table of 64 crashed vehicles](#the-table-of-64-crashed-vehicles),
+which has no case for being full.
 
 The traffic pool is only part of the problem. The executable has separate
 structures, shared with other scene objects:
@@ -61,16 +61,47 @@ exhausting the traffic pool. This does not show that the user's round hit that
 queue nor which contacts would be dropped.
 
 A set of 64 larger records, initialized at `0x001b9850` with size `0x2430` and
-constructor `0x002513f0`, was also found; collision handling uses fields of that
-layout for one kind of body. The full link between creation, conversion of traffic
-to crash physics, occupancy and release of those records still has to be mapped,
-so **64 is not presented as a general vehicle limit nor as the proven cause of the
-failures**.
+constructor `0x002513f0`, holds the crashed vehicles (next section). It limits the
+vehicles in the crash, not those on the road.
 
 The value `0x001b93bc` in the stack text matches an instruction right after the
 pair-handling call in the USA executable. The stack shown does not include the
 guest register context needed to attribute it to the game's PC; the match is a
 lead, not a diagnosis.
+
+## The table of 64 crashed vehicles
+
+The user counted that the game crashes when the 64th vehicle has crashed, with more on
+screen. This is what the code does (USA executable, read in Ghidra, December 2026).
+
+When a traffic vehicle crashes, `FUN_001b41d0` makes a crash body for it:
+
+1. It looks for a free record among 64, of `0x2430` bytes each, which start `0x32D00` bytes
+   into the collision manager at `0x55EF70` (loop `0x1B4220`–`0x1B4254`; the test against 64
+   is at `0x1B424C`).
+2. It goes on at `0x1B4258` whether it found one or not. **It has no case for a full
+   table**, and none of the six places that call it checks the count.
+3. It writes the record's address in a list of 64 entries (`0x1B429C`) and adds one to the
+   count of crashed vehicles at `0x64517C`.
+
+The number of player cars (`0x645170`) is kept right after the last entry of that list. So
+64 crashed vehicles fit, and the next one writes an address over that number. Run on its
+own, outside the game, for one vehicle after another, the function did exactly that: at
+vehicle 65 the number of player cars went from 1 to 6,432,880 (`0x622870`). The collision
+step (`FUN_001b8f00`) then repeats its work for that many player cars, and after 1,562 of
+them it is past the end of the console's 32 MB of memory.
+
+A truck with its trailer takes two records, one for the cab and one for the trailer. The
+player's car takes none. The tables next to this one do handle being full: they use one of
+their entries again (`FUN_001b4530`, `FUN_001b86a0`).
+
+Not shown yet: the failure in the running game. No save state at hand holds crashed
+vehicles, so another system could still fail first at about the same number. Reading
+`0x64517C` and `0x645170` while a level with more than 64 crashed vehicles plays would
+settle it.
+
+Drawing has a limit of its own: `FUN_003078f0` draws at most 32 crashed and 32 other traffic
+vehicles at a time, which may be why vehicles disappear in a crowd (inferred).
 
 ## What experimental mode can unlock
 

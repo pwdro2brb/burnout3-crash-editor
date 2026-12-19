@@ -17,7 +17,9 @@ default name, the window opens the catalogue automatically.
 3. Set the gold, silver and bronze dollar goals as whole numbers in decreasing order,
    at most $999,999 each: the game writes each goal into a 10-character text, so
    `$1,000,000` runs into the next medal's text (a gold of 1,400,000 showed as
-   `$1,400,000$850,000`).
+   `$1,400,000$850,000`). **Experimental: allow goals above $999,999** takes goals up to
+   $9,999,999 and patches that room in the executable (see
+   [Goals above $999,999](#goals-above-999999)).
    **Wrecks to unlock the Crashbreaker** sets how many vehicles must crash to unlock
    the explosion; the editor accepts 6 to 15, the range used by the original events.
    The goals are read only in the two events where the game's own tables disagree.
@@ -52,6 +54,28 @@ loaded by the game held the Grand Slam key, the goals of $310,000, $200,000 and
 $60,000 and the six-wreck counter; the order of the two models was checked in the
 track file. The player started the test and confirmed the round worked. Which model
 appeared where and the exact moment the Crashbreaker unlocked were not recorded.
+
+## Goals above $999,999
+
+Experimental, not played yet (ASSUMPTION A-0005). Tick **Experimental: allow goals above
+$999,999** in **Models and goals**; the editor asks first, with a large warning. The
+highest gold of the 100 original levels is $850,000 (T-boned), so a level with a higher one
+may be impossible to win.
+
+The briefing before the round (`FUN_0039c570`) gives the text of each goal 10 characters,
+gold, silver and bronze one after the other. `$999,999` and its end mark need 9.
+`$1,400,000` needs 11: its end mark falls on the first character of the silver's text,
+which the game writes afterwards, so the two read as one.
+
+The export changes the number in one instruction of the executable (`addiu a1,zero,10` at
+`0x39CA24`, file offset `0x29CB24`): each text gets 12 characters, enough for `$9,999,999`
+and for the languages that write `9,999,999 $`. A word of the file's unused header bytes
+(`0xF8`) keeps PCSX2's CRC, so its patches and cheats for the game still apply. The patch
+shares no byte with the one of a level moved to another track, so both fit in one ISO.
+
+The score needs no patch: the game compares it with the goals as whole numbers
+(`FUN_0014e7e0`, `FUN_00155a40`; read in Ghidra, not run). `scripts/resources/goal_text.py`
+has the details.
 
 ## How the data were checked
 

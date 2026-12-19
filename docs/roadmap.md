@@ -39,9 +39,17 @@ The GitHub issues hold the completion criteria and results as the research advan
    the cars drove towards lower section numbers. The editor now brings the car in
    towards higher sections through consecutive ones, as in every original level, and
    the play test of `New places test 4 - levels 2, 4 and 26.iso` worked (U-0008 closed).
+   After the mega test's play test the car also comes in the way the race route runs at
+   its start (Tropical Drive's street that the race takes both ways), keeps away from the
+   end of a track that does not loop, and each moved lane keeps its own speed
+   ([event structure](event-structure.md#the-race-route-at-the-start)).
    The earlier "map glitch" was only the copied start and pickups (U-0005 closed).
    The level's intro and score cameras (`DATA/INTRO.KFS`, `DATA/AFTER.KFS`) now move with
-   it too; before, they stayed at the old place.
+   it too; before, they stayed at the old place. The author chooses how they go: along the
+   car's road, by the level's own paths, or through points drawn on the map
+   ([event cameras](event-cameras.md#choosing-how-the-cameras-go)). The move can also leave
+   the level's vehicles, pickups and ramps behind, to build the place from zero. Drawn
+   cameras were not played yet.
 3. **Crash on a track without Crash events** (M and P tracks): works in the emulator as
    a research prototype (`scripts/resources/track_transfer.py`, U-0006 answered). The
    level takes the place of the track's online race stage, with a Crash traffic block
@@ -51,9 +59,9 @@ The GitHub issues hold the completion criteria and results as the research advan
    T-boned on Continental Run (EU_P2_V1) played to the results in PCSX2 and in the user's
    play test; an earlier run without the patch had been misread as working
    ([event structure](event-structure.md#a-crash-level-on-a-race-only-track-research-prototype)).
-   The editor offers it as an experiment (NOT VALIDATED, A-0001): **Move the whole level ·
-   track** lists the 33 tracks whose online race stage can take a level, with or without
-   levels of their own, one moved level per track, trams included. Next: the
+   The editor offers it as an experiment (NOT VALIDATED, A-0001): the **Track** list of
+   **Move level** has the 33 tracks whose online race stage can take a level, with or
+   without levels of their own, one moved level per track, trams included. Next: the
    multiplayer Crash setup, the World Tour and the other offline modes on such a track
    (U-0010).
 4. **Resource 0 race gates** (`+0x1E0`, `+0x220`): the second pair uses the model
@@ -130,17 +138,20 @@ and a bigger car that does not, to compare the traffic objects' damage and state
 
 - **The game.** The crash-physics manager holds a fixed table of 64 records of 9,264
   bytes (`0x2430`), embedded in a larger structure with other tables after it
-  (initializer `0x001b9850`). It matches the user's observation that the game crashes
-  at around 64 crashed vehicles. Raising it would mean patching the executable to
-  move that table to free memory and fix every access to it: possible in principle,
-  large and risky, not started.
+  (initializer `0x001b9850`). The function that gives a crashed vehicle its record
+  (`FUN_001b41d0`) does not check that one is free: the 65th overwrites the number of
+  player cars, which fits the user's count of the game crashing at 64
+  ([the table of 64 crashed vehicles](high-density-experiments.md#the-table-of-64-crashed-vehicles)).
+  Raising the limit would mean patching the executable to move that table to free memory
+  and fix every access to it: possible in principle, large and risky, not started. A
+  smaller patch could use an old record again when the table is full, as the tables next
+  to it do, so that the game goes on: not started either.
 - **The editors** do not cap the number of vehicles. They warn instead: above 50
-  vehicles the game does not work properly (lost physics or rendering), and around
-  64 crashed vehicles is where it crashed in tests. The Traffic waves tab and
-  `scripts/waves.py` count the vehicles an event can put on the road and warn only
-  when an edit goes beyond 50 and beyond the original event (four original events
-  already schedule 51 to 56 over the whole event). The live editor warns from the
-  number of vehicles present.
+  vehicles the game does not work properly (lost physics or rendering), and it has room
+  for 64 crashed ones. The Traffic waves tab and `scripts/waves.py` count the vehicles
+  an event can put on the road and warn only when an edit goes beyond 50 and beyond the
+  original event (four original events already schedule 51 to 56 over the whole event).
+  The live editor warns from the number of vehicles present.
 - **The event block.** What does limit wave edits is the free space inside the
   event block (fixed by the sector layout of the track file). Growing a block means
   moving the following resources of the BGD and, in RAM, the resources loaded after
@@ -154,7 +165,8 @@ and a bigger car that does not, to compare the traffic objects' damage and state
   for 38 or more extra vehicles; eleven have room for fewer than ten.
 - **Density and physics.** Record separately the vehicles present, the concentration at
   the junction and the vehicles converted for the crash. The failures seen with about
-  61–65 involved guide the trials; the exhausted resource is still unknown.
+  61–65 involved fit the table of 64 crashed vehicles; watching it overflow in the running
+  game is still missing.
   [High-density experiments](high-density-experiments.md)
 - **Disc load path.** The release rule was confirmed on a savestate's RAM; the play test
   of the exported ISO closes the loop through the disc.

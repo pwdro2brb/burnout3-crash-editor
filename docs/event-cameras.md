@@ -124,7 +124,8 @@ the part of the curve nearest a list of cars, read as the cars of the crash
 **Move the whole level** in the editor (to a junction or a road spot, of the level's track
 or of another track) lays both paths of the level along the car's
 road at the new place (`follow_rail`), from the camera rail that comes with the move
-(`resources/relocate.camera_rail`):
+(`resources/relocate.camera_rail`). This is the automatic way; the author can
+[choose another one](#choosing-how-the-cameras-go).
 
 - **The rail** is the car's road from 40 units behind its start to 150 units past the
   junction, a point every 5 units. Where the car's road ends less than 60 units past the
@@ -169,3 +170,32 @@ level but looked wrong at the new place: in Corner Chaos moved from J6 to J4 of 
 12 of the score camera's 20 points are away from the roads there, and at other new places
 the cameras showed empty space or the ground from below. Levels moved with the editor
 before December 2026 kept both cameras at the old place.
+
+## Choosing how the cameras go
+
+The **Cameras** page of the Start and pickups tab offers three ways, and the window that
+**Move level** opens asks for one of them:
+
+- **Along the car's road**: the road cameras above, the automatic way of a moved level.
+- **The level's own paths**: the only automatic way of a level that did not move. In a moved
+  level both paths are moved and turned with it, as before road cameras.
+- **Drawn on the map**: the author clicks the points where the intro, the score camera or
+  both fly (`draw_path`). A camera without a drawn path goes the automatic way.
+
+A drawn path keeps the number of keyframes of the level's own path (5 to 14 in the intro, 6
+to 29 in the score camera), so it takes from 2 points up to that number. Every drawn point
+is a keyframe, and the others go where the line between two points is longest. A new point
+is 8 units over the road in the intro and 7 in the score camera, or as high as the point
+before it, and the author can change it.
+
+- **The intro** flies at an even speed from the time of the first keyframe to that of the
+  last, so it takes as long as the original (9.1 to 18.2 seconds in the 100 levels). At
+  each point it looks ahead along the path (40 units further on, 4 lower), at the middle of
+  the crash area or at the player's car; between two points the look turns the shorter way
+  round. The flags and the field of view are the road intro's.
+- **The score camera** only takes the points, since the game reads nothing else of its path:
+  it looks ahead by itself and runs only the stretch near the wrecks. A path that does not
+  pass through the crash area is mostly not shown.
+
+NOT VALIDATED: no drawn path was played yet. The editor knows only the roads of a track, so
+it cannot tell whether a path goes through a building.
