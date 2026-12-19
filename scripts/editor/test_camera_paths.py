@@ -312,5 +312,99 @@ class CameraPathTests(unittest.TestCase):
                 cam.move_level_cameras(root, EVENT_KEY, 5, (first,))
 
 
+class DrawnPathTests(unittest.TestCase):
+    """Camera paths drawn in the editor (draw_path)."""
+    CRASH, CAR = (40.0, 8.5, 80.0), (-60.0, 8.5, 30.0)
+
+    def setUp(self):
+        kfs = camera_file(((cam.after_key(1), ((1.0, 1.0, 1.0),), 0.0), (KEY, ((0.0, 0.0, 0.0),) * 6, 0.0),
+                           (cam.after_key(7), ((0.0, 0.0, 0.0),) * 4, 20.0)))
+        self.kfs = keyframes(kfs, KEY, times=(1.0, 2.0, 4.0, 8.0, 9.0, 11.0), fovs=(145, 190, 190, 190, 125, 125),
+                             last_flags=0x80000800, flags=(0x80000000, 0x80000010, 0x80000000, 0, 0x80000020, 0))
+        self.drawn = (cam.CameraPoint((0.0, 10.0, 0.0)), cam.CameraPoint((40.0, 10.0, 0.0), "crash"),
+                      cam.CameraPoint((40.0, 10.0, 60.0), "car"))
+
+    def rows(self, kfs, key):
+        start, frames = cam._frames(kfs, key)
+        return [struct.unpack_from("<f3fIIBB", kfs, start + 0x20 * k) for k in range(frames)]
+
+    def test_the_keyframes_left_over_go_to_the_longest_stretches(self):
+        line = ((0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (40.0, 0.0, 0.0))
+        self.assertEqual(cam._spread(line, 3), [(0, 0.0), (1, 0.0), (1, 1.0)])
+        self.assertEqual(cam._spread(line, 5), [(0, 0.0), (1, 0.0), (1, 1 / 3), (1, 2 / 3), (1, 1.0)])
+        self.assertEqual(cam._spread(line, 6), [(0, 0.0), (0, 0.5), (1, 0.0), (1, 1 / 3), (1, 2 / 3), (1, 1.0)])
+
+    def test_the_intro_flies_through_the_drawn_points_at_an_even_speed(self):
+        made = cam.draw_path(self.kfs, KEY, self.drawn, True, self.CRASH, self.CAR)
+        rows = self.rows(made, KEY)
+        # 40 units, then 60 in three parts: every 20 units, as many seconds after one another.
+        assert_points(self, [r[1:4] for r in rows],
+                      ((0.0, 10.0, 0.0), (20.0, 10.0, 0.0), (40.0, 10.0, 0.0), (40.0, 10.0, 20.0), (40.0, 10.0, 40.0),
+                       (40.0, 10.0, 60.0)))
+        for row, want in zip(rows, (1.0, 3.0, 5.0, 7.0, 9.0, 11.0)):     # from its first time to its last
+            self.assertAlmostEqual(row[0], want, places=5)
+        self.assertEqual(cam.duration(made, KEY), cam.duration(self.kfs, KEY))
+        self.assertEqual([r[5] for r in rows], [cam.SMOOTH] * 5 + [0x80000800])
+        self.assertEqual({r[7] for r in rows}, {190})
+        # The first looks 40 units ahead along the path, the third at the crash, the last at the car, and
+        # the one between the first two half way from one look to the other.
+        looks = [cam.look_direction(r[4]) for r in rows]
+        self.assertLess(angle(looks[0], (40.0, -4.0, 0.0)), 1.5)
+        self.assertLess(angle(looks[2], (0.0, 0.0, 80.0)), 1.5)
+        self.assertLess(angle(looks[5], (-100.0, 0.0, -30.0)), 1.5)
+        half = (math.atan2(20.0, 20.0) + math.atan2(20.0, 80.0)) / 2     # (the path turns the corner 20 units on)
+        self.assertLess(angle(looks[1][::2], (math.sin(half), math.cos(half))), 1.5)
+        for row in rows:
+            self.assertGreater(cam.camera_axes(cam.unpack_rotation(row[4]))[4], 0.9)     # up is up
+        for key in (cam.after_key(1), cam.after_key(7)):
+            self.assertEqual(self.rows(made, key), self.rows(self.kfs, key))
+
+    def test_the_look_turns_the_shorter_way_round(self):
+        # From 10 degrees left of "behind" to 10 degrees right of it: through "behind", not through "ahead".
+        drawn = (cam.CameraPoint((0.0, 8.5, 0.0), "crash"), cam.CameraPoint((0.0, 8.5, 100.0), "car"))
+        made = cam.draw_path(self.kfs, KEY, drawn, True, (-17.6, 7.0, -100.0), (17.6, 7.0, 0.0))
+        for row in self.rows(made, KEY):
+            self.assertLess(cam.look_direction(row[4])[2], -0.9)
+
+    def test_the_score_camera_takes_only_the_points(self):
+        key = cam.after_key(7)
+        drawn = (cam.CameraPoint((0.0, 10.0, 0.0), "car"), cam.CameraPoint((90.0, 10.0, 0.0)))
+        made = cam.draw_path(self.kfs, key, drawn, False, self.CRASH, self.CAR)
+        assert_points(self, cam.points(made, key), [(x, 10.0, 0.0) for x in (0.0, 30.0, 60.0, 90.0)])
+        for before, row in zip(self.rows(self.kfs, key), self.rows(made, key)):
+            self.assertEqual((before[0], before[5:]), (row[0], row[5:]))         # times, flags, field of view
+            self.assertLess(angle(cam.look_direction(row[4]), (40.0, -4.0, 0.0)), 1.5)   # along the path
+        self.assertEqual(self.rows(made, KEY), self.rows(self.kfs, KEY))
+
+    def test_a_path_that_cannot_be_flown_is_refused(self):
+        point = cam.CameraPoint
+        for drawn, text in (
+                ((), "between 2 and 6 camera points"), (self.drawn[:1], "between 2 and 6 camera points"),
+                (tuple(point((10.0 * k, 0.0, 0.0)) for k in range(7)), "this level's path has 6 keyframes"),
+                ((point((0.0, 0.0, 0.0)), point((math.nan, 0.0, 0.0))), "finite"),
+                ((point((0.0, 0.0, 0.0)), point((50.0, 0.0, 0.0), "up")), "looks ahead, crash or car"),
+                ((point((0.0, 0.0, 0.0)), point((0.1, 0.0, 0.0)), point((90.0, 0.0, 0.0))), "at the same place"),
+                ((point((0.0, 0.0, 0.0)), point((5.0, 0.0, 0.0))), "too short")):
+            with self.assertRaisesRegex(ValueError, text):
+                cam.draw_path(self.kfs, KEY, drawn, True, self.CRASH, self.CAR)
+
+    def test_only_the_drawn_cameras_of_the_level_change(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "DATA").mkdir()
+            (root / cam.INTRO).write_bytes(self.kfs)
+            (root / cam.AFTER).write_bytes(self.kfs)
+            line = self.drawn
+            self.assertEqual(cam.draw_level_cameras(root, EVENT_KEY, 7, cam.DrawnCameras()), {})
+            files = cam.draw_level_cameras(root, EVENT_KEY, 7, cam.DrawnCameras(line, (), self.CRASH, self.CAR))
+            self.assertEqual(files, {cam.INTRO: cam.draw_path(self.kfs, KEY, line, True, self.CRASH, self.CAR)})
+            files = cam.draw_level_cameras(root, EVENT_KEY, 7, cam.DrawnCameras((), line, self.CRASH, self.CAR),
+                                           {cam.AFTER: files[cam.INTRO]})    # on a file edited before
+            self.assertEqual(files, {cam.AFTER: cam.draw_path(cam.draw_path(
+                self.kfs, KEY, line, True, self.CRASH, self.CAR), cam.after_key(7), line, False, self.CRASH, self.CAR)})
+            with self.assertRaisesRegex(ValueError, r"^Score camera: Draw between 2 and 4 camera points"):
+                cam.draw_level_cameras(root, EVENT_KEY, 7, cam.DrawnCameras(line, line[:1]))
+
+
 if __name__ == "__main__":
     unittest.main()

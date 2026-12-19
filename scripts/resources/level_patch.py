@@ -9,7 +9,8 @@ ISO can build the edited copy from it (``build_iso``), and several patches can g
 
 * each patch is laid over the original files on its own, so two patches combine when they
   change different bytes, or the same bytes to the same values (the executable's track
-  lookup, which every level moved to another track needs, is the same in all of them);
+  lookup, which every level moved to another track needs, is the same in all of them, and
+  so is the room for goals above $999,999);
 * two patches that change one byte to different values are refused, and so are two patches
   that change the same level: taking both would mix two versions of the level;
 * a patch made on top of others (the editor's patch of an ISO it built from an edited ISO)
@@ -21,7 +22,8 @@ STAGEHED.BIN, its record in PRGDATA.BIN, its stage in a track file (the slot in 
 header, the descriptor sector and the four resources it points to, in the original and in the
 edited layout), and its two camera paths (INTRO.KFS by the event key, AFTER.KFS by the level
 number). The executable's track lookup patch (track_transfer.patch_track_lookup) is shared by
-every moved level. Any other changed byte belongs to no level.
+every moved level, and its goal text patch (goal_text.patch_goal_text) by every level with a goal
+above $999,999. Any other changed byte belongs to no level.
 
 ``patch_from_isos`` makes a patch from an edited ISO and the original one (an ISO from any
 earlier version of the editor works: they all change files in place); ``make_patch`` makes one
@@ -38,9 +40,11 @@ import struct
 from typing import Iterable, Mapping
 
 from editor.catalog import decode_identifier, encode_identifier
-from resources import track_transfer as tt
+from resources import goal_text as gt, track_transfer as tt
 from resources.camera_paths import AFTER, CAMERA_DATA, INTRO, after_key
-from resources.crash_events import FIRST_CRASH, STAGE_KEYS, STAGE_STRIDE, STAGE_TABLE, _read_progression, _read_titles
+from resources.crash_events import (
+    FIRST_CRASH, STAGE_KEYS, STAGE_STRIDE, STAGE_TABLE, THRESHOLDS_OFFSET, _read_progression, _read_titles,
+)
 from resources.native_iso import _files, export_iso
 from resources.native_traffic import stage_offsets
 
@@ -54,6 +58,7 @@ GLOBALUS = "DATA/GLOBALUS.BIN"
 EXECUTABLE = tt.EXECUTABLE
 CONTEXT = (STAGEHED, PRGDATA, GLOBALUS, INTRO, AFTER, EXECUTABLE)   # read to tell the owner of a byte
 SHARED_LOOKUP = "track lookup"   # owner of the executable's track lookup patch
+SHARED_GOALS = "goal text"       # owner of the executable's patch for goals above $999,999
 RECORD_SIZE = 0x18               # a level's progression record: pair (track, key), index, mode
 RESOURCE_PAIRS = 0x3BC           # a stage descriptor's four (size, offset) resource pairs
 TRACK_FILE = re.compile(r"TRACKS/(US|EU|AS)/([CMP][0-9]+_V[0-9]+)/GAMEDATA\.BGD")
@@ -207,6 +212,23 @@ def _track_parts(bgd: bytes, keys: Mapping[str, int]) -> list[tuple[int, int, in
     return parts
 
 
+def _executable_parts(original: bytes, patched: bytes) -> list[tuple[int, int, str]]:
+    """(start, end, owner) of the executable's changed bytes when the editor's own patches, one or
+    both, make ``patched`` out of ``original``; [] for any other change. They share no byte."""
+    for owners in ((SHARED_LOOKUP,), (SHARED_GOALS,), (SHARED_LOOKUP, SHARED_GOALS)):
+        data, parts = original, []
+        try:
+            for owner in owners:
+                after = tt.patch_track_lookup(data) if owner == SHARED_LOOKUP else gt.patch_goal_text(data)
+                parts += [(offset, offset + len(raw), owner) for offset, raw in changed_runs(data, after)]
+                data = after
+        except ValueError:   # not the release the patches were made for
+            continue
+        if parts and data == patched:
+            return parts
+    return []
+
+
 class Context:
     """What the original game tells about its 100 levels: keys, rows, records and titles."""
 
@@ -237,7 +259,7 @@ class Context:
         return self.titles.get(level, f"Level {level}")
 
     def parts(self, path: str, original: bytes, patched: bytes) -> list[tuple[int, int, object]]:
-        """(start, end, owner) of the parts of one file: a level number, or SHARED_LOOKUP."""
+        """(start, end, owner) of the parts of one file: a level number, SHARED_LOOKUP or SHARED_GOALS."""
         if path == STAGEHED:
             return [(STAGE_TABLE + row * STAGE_STRIDE, STAGE_TABLE + (row + 1) * STAGE_STRIDE, level)
                     for row, level in self.rows.items()]
@@ -247,11 +269,7 @@ class Context:
             owners = self.intro if path == INTRO else self.after
             return _kfs_parts(original, owners) + _kfs_parts(patched, owners)
         if path == EXECUTABLE:
-            try:
-                lookup = tt.patch_track_lookup(original)
-            except ValueError:
-                return []
-            return [(0, len(original), SHARED_LOOKUP)] if lookup == patched and lookup != original else []
+            return _executable_parts(original, patched)
         if TRACK_FILE.fullmatch(path):
             return _track_parts(original, self.keys) + _track_parts(patched, self.keys)
         return []
@@ -272,14 +290,24 @@ class Context:
         return {level: track for level, _record, track, _key in _progression(patched_prgdata)
                 if track != self.tracks.get(level)}
 
+    def big_goals(self, stagehed: bytes | None) -> set[int]:
+        """Levels with a goal above $999,999 in a STAGEHED.BIN (resources/goal_text.py)."""
+        if stagehed is None:
+            return set()
+        return {level for row, level in self.rows.items() if gt.big_goals(
+            struct.unpack_from("<3f", stagehed, STAGE_TABLE + row * STAGE_STRIDE + THRESHOLDS_OFFSET))}
 
-def _level_summary(context: Context, found: Mapping[int, set], moved: Mapping[int, str]) -> tuple[dict, ...]:
+
+def _level_summary(context: Context, found: Mapping[int, set], moved: Mapping[int, str],
+                   big: Iterable[int] = ()) -> tuple[dict, ...]:
     summary = []
     for level in sorted(found):
         item = dict(level=level, title=context.title(level), track=context.tracks.get(level, ""),
                     files=sorted(found[level]))
         if level in moved:
             item["moved_to_track"] = moved[level]
+        if level in big:
+            item["big_goals"] = True
         summary.append(item)
     return tuple(summary)
 
@@ -290,14 +318,16 @@ def make_patch(original_files: Mapping[str, bytes], patched_files: Mapping[str, 
 
     ``original_files`` holds the original of every edited file and the CONTEXT files that exist.
     ``levels`` keeps only the bytes of those level numbers (and the executable's track lookup
-    when one of them is moved to another track); a changed byte that belongs to no level then
-    stops the patch, since it could be needed by any level.
+    when one of them is moved to another track, and its goal text room when one has a goal
+    above $999,999); a changed byte that belongs to no level then stops the patch, since it
+    could be needed by any level.
     """
     context = Context(original_files)
     wanted = None if levels is None else set(levels)
     if wanted is not None and not wanted <= set(context.tracks):
         raise ValueError("Levels run from 1 to 100.")
     moved = context.moved(patched_files.get(PRGDATA))
+    big = context.big_goals(patched_files.get(STAGEHED))
     files, found = [], {}
     for path in sorted(patched_files):
         original, patched = original_files[path], patched_files[path]
@@ -311,7 +341,8 @@ def make_patch(original_files: Mapping[str, bytes], patched_files: Mapping[str, 
                 if not owner:
                     raise ValueError(f"{path} has changes at 0x{run[0]:X} that belong to no level; "
                                      "make a patch of the whole ISO instead.")
-                if owner & wanted or (SHARED_LOOKUP in owner and any(level in moved for level in wanted)):
+                if (owner & wanted or (SHARED_LOOKUP in owner and any(level in moved for level in wanted))
+                        or (SHARED_GOALS in owner and big & wanted)):
                     keep.append((run, owner))
             if not keep:
                 continue
@@ -330,7 +361,7 @@ def make_patch(original_files: Mapping[str, bytes], patched_files: Mapping[str, 
     if len(title) > MAX_TITLE:
         raise ValueError(f"Use a title of at most {MAX_TITLE} characters.")
     exe = original_files.get(EXECUTABLE)
-    return Patch(title, tuple(files), _level_summary(context, found, moved),
+    return Patch(title, tuple(files), _level_summary(context, found, moved, big),
                  sha256(exe) if exe is not None else "", notes)
 
 
@@ -409,7 +440,7 @@ def combine(original_files: Mapping[str, bytes], patches: Iterable[Patch]) -> tu
         for level in alone | continued:
             claims[level] = patch.title
     result = {path: data for path, data in current.items() if data != original_files[path]}
-    return result, _level_summary(context, found, moved)
+    return result, _level_summary(context, found, moved, context.big_goals(result.get(STAGEHED)))
 
 
 # --- files -----------------------------------------------------------------------------------------
@@ -503,8 +534,11 @@ def describe(patch: Patch) -> str:
     lines = []
     for item in patch.levels:
         line = f"{item.get('level', '?')}. {item.get('title', '')}"
-        if item.get("moved_to_track"):
-            line += f" (moved to {item['moved_to_track']}, NOT VALIDATED)"
+        marks = [f"moved to {item['moved_to_track']}"] if item.get("moved_to_track") else []
+        if item.get("big_goals"):
+            marks.append(f"goals above ${gt.MAX_GOAL:,}")
+        if marks:
+            line += f" ({', '.join(marks)}, NOT VALIDATED)"
         lines.append(line)
     return "\n".join(lines) if lines else "No level (other changes only)."
 

@@ -104,10 +104,51 @@ class NativeEventGuiTests(unittest.TestCase):
         entry.insert(0, "1400000")
         window.goals_changed()
         self.assertIn("Goals can be at most 999,999", window.goal_note.get())
+        self.assertIn("turn on the experimental mode", window.goal_note.get())
         entry.delete(0, "end")
         entry.insert(0, "999999")
         window.goals_changed()
         self.assertEqual(window.goal_note.get(), "")
+
+    def test_the_experimental_mode_asks_first_and_then_allows_bigger_goals(self):
+        window = self.window
+        ask = self.replace(ui.theme.BigWarning, "ask", return_value=False)
+        window.big_goals.set(True)
+        window.big_goals_toggled()                       # refused: the mode stays off
+        self.assertFalse(window.big_goals.get())
+        self.assertEqual(window.big_goal_banner.winfo_manager(), "")
+        for entry, value in zip(window.fields, ("1400000", "850000", "550000")):
+            entry.delete(0, "end")
+            entry.insert(0, value)
+        plan = lambda: window._export_plan(window.event, window.get_draft(), window.initial)
+        self.assertNotIn("big_goals", plan()[2])         # prepare_changes then refuses them
+        ask.return_value = True
+        window.big_goals.set(True)
+        window.big_goals_toggled()
+        self.assertIn("EXPERIMENTAL", ask.call_args.args[1])
+        self.assertIn("NOT play-tested", ask.call_args.args[2])
+        self.assertEqual(window.big_goal_banner.winfo_manager(), "grid")
+        self.assertIn("EXPERIMENTAL MODE ON", window.big_goal_note.get())
+        self.assertEqual(window.goal_note.get(), "")
+        self.assertEqual((plan()[1], plan()[2]["big_goals"]), ((1400000, 850000, 550000), True))
+        name = self.replace(ui.filedialog, "asksaveasfilename", return_value="")
+        self.replace(ui.filedialog, "askopenfilename", return_value=str(self.game / "source.iso"))
+        window.export(True)
+        self.assertEqual(name.call_args.kwargs["initialfile"],
+                         "Grand Slam - goals above 999999 (NOT VALIDATED) - edited.iso")
+        window.fields[0].insert("end", "0")              # 14,000,000
+        window.goals_changed()
+        self.assertIn("at most 9,999,999", window.goal_note.get())
+        window.big_goals.set(False)
+        window.big_goals_toggled()                       # turning it off does not ask
+        self.assertEqual(ask.call_count, 2)
+        self.assertEqual(window.big_goal_banner.winfo_manager(), "")
+
+    def test_the_big_warning_gives_the_answer_of_its_buttons(self):
+        for button, answer in (("accept_button", True), ("refuse_button", False)):
+            dialog = ui.theme.BigWarning(self.window, ui.BIG_GOALS_TITLE, ui.BIG_GOALS_TEXT, "Go on")
+            getattr(dialog, button).invoke()
+            self.assertEqual((dialog.accepted, bool(dialog.winfo_exists())), (answer, False))
 
     def test_filter_remembers_model_order_and_thresholds(self):
         window = self.window
@@ -364,16 +405,17 @@ class StartTabTests(NativeEventGuiTests):
         commit = Mock(return_value=True)
         with patch.object(window, "commit_schedule", commit), \
                 patch.object(start_tab.rl, "relocate", return_value=plan) as moved, \
-                patch.object(start_tab.messagebox, "askyesno", return_value=True) as ask:
+                patch.object(start_tab.LevelDialog, "ask", return_value=start_tab.LevelChoices()) as ask:
             tab.move_level()
             self.assertIs(moved.call_args.args[3], here)  # the level's own junction is the nearest one
             self.assertIn("from J0 to J1", ask.call_args.args[1])
-            self.assertIn("camera of the score screen get new paths along the car's road", ask.call_args.args[1])
+            self.assertEqual(ask.call_args.args[2], {"vehicles": 0, "pickups": 4, "ramps": 1})
             self.assertIs(commit.call_args.args[0], new_schedule)
             self.assertEqual(tab.grid, moved_grid)
             self.assertEqual(tab.moved, start_tab.LevelMove("J1", (mover,), old_schedule, rail, place=there))
-            self.assertIn("whole level was moved to J1, with its traffic and its intro and score cameras",
-                          tab.warning.cget("text"))
+            self.assertIn("whole level was moved to J1, with its traffic", tab.warning.cget("text"))
+            self.assertIsNone(tab.cameras)
+            self.assertEqual(tab.camera_mode.get(), "Along the car's road (automatic)")
             tab.reset()
             self.assertIs(commit.call_args.args[0], old_schedule)  # the traffic is put back too
         self.assertEqual(tab.grid, self.grid)
@@ -405,7 +447,7 @@ class StartTabTests(NativeEventGuiTests):
 
         with patch.object(window, "commit_schedule", side_effect=commit), \
                 patch.object(start_tab.rl, "relocate", side_effect=plans), \
-                patch.object(start_tab.messagebox, "askyesno", return_value=True):
+                patch.object(start_tab.LevelDialog, "ask", return_value=start_tab.LevelChoices()):
             tab.junction.set("J1")
             tab.move_level()
             with patch.object(tab, "_own_junction", return_value=there):
@@ -464,7 +506,7 @@ class StartTabTests(NativeEventGuiTests):
         with patch.object(window, "commit_schedule", return_value=True), \
                 patch.object(tab, "_own_junction", return_value=here), \
                 patch.object(start_tab.rl, "relocate", return_value=plan) as moved, \
-                patch.object(start_tab.messagebox, "askyesno", return_value=True) as ask:
+                patch.object(start_tab.LevelDialog, "ask", return_value=start_tab.LevelChoices()) as ask:
             tab.move_level()
         self.assertIs(moved.call_args.args[4], spot)
         self.assertIn("from J0 to S1?", ask.call_args.args[1])
@@ -500,7 +542,7 @@ class StartTabTests(NativeEventGuiTests):
                 patch.object(tab, "_own_junction", return_value=here), \
                 patch.object(window, "commit_schedule", side_effect=commit), \
                 patch.object(start_tab.rl, "relocate", return_value=plan) as moved, \
-                patch.object(start_tab.messagebox, "askyesno", return_value=True) as ask:
+                patch.object(start_tab.LevelDialog, "ask", return_value=start_tab.LevelChoices()) as ask:
             tab.track_choice.set(labels[1])
             tab.track_chosen()
             self.assertEqual(tab.target_track, "US_P1_V1")
@@ -565,7 +607,7 @@ class StartTabTests(NativeEventGuiTests):
                 patch.object(tab, "_own_junction", return_value=here), \
                 patch.object(window, "commit_schedule", return_value=True), \
                 patch.object(start_tab.rl, "relocate", return_value=plan) as moved, \
-                patch.object(start_tab.messagebox, "askyesno", return_value=True):
+                patch.object(start_tab.LevelDialog, "ask", return_value=start_tab.LevelChoices()):
             tab.track_choice.set(list(tab._targets)[1])
             tab.track_chosen()
             tab._junctions = {"J0": there}
@@ -632,6 +674,325 @@ class StartTabTests(NativeEventGuiTests):
             tab.junction.set("J0 · 2 roads · used")
             tab.junction_chosen()
             self.assertEqual(tab.move_note.get(), "The level is at this junction now.")
+
+    # --- what stays in the level and how its cameras go ------------------------------
+
+    def camera_files(self):
+        """The game's two camera files, with a path of five keyframes for each camera of the open level."""
+        from editor.catalog import encode_identifier
+        from editor.test_camera_paths import camera_file
+        from resources import camera_paths as cam
+        key, number = encode_identifier(self.window.event.key), self.window.numbers[self.window.event.key]
+        (self.game / "DATA").mkdir()
+        line = tuple((10.0 * k, 5.0, 0.0) for k in range(5))
+        (self.game / cam.INTRO).write_bytes(camera_file(((key, line, 0.0),)))
+        (self.game / cam.AFTER).write_bytes(camera_file(((cam.after_key(number), line, 20.0),)))
+        return cam
+
+    def click(self, x, y, to=None):
+        self.tab.press(Mock(x=x, y=y))
+        if to is not None:
+            self.tab.motion(Mock(x=to[0], y=to[1]))
+        self.tab.release(Mock(x=(to or (x, y))[0], y=(to or (x, y))[1]))
+
+    def busy_schedule(self):
+        """Two waves with three lanes and six vehicles."""
+        from editor import test_traffic_waves as synthetic
+        from resources.traffic_waves import read_waves
+        return read_waves(synthetic.make_bgd(), synthetic.EVENT)
+
+    def commit(self, schedule, keep=None, message=""):
+        self.window.schedule = schedule
+        self.window.status.set(message)
+        return True
+
+    def move(self, choices, rail=True):
+        """Move the open level to J1 with ``choices`` as the answer to the dialog; returns the plan."""
+        from editor import start_tab
+        from resources import relocate
+        here = {"centre": (110.0, 3.8, 30.0), "paths": [0, 1], "used_by": ["x"], "nearest": 0.0, "label": "J0"}
+        there = {"centre": (900.0, 0.0, 30.0), "paths": [2, 3], "used_by": [], "nearest": 790.0, "label": "J1"}
+        self.tab._junctions = {"J0": here, "J1": there}
+        self.tab.junction.set("J1")
+        points = tuple((700.0 + 5.0 * k, 0.0, 30.0) for k in range(61))
+        plan = relocate.Plan(self.busy_schedule(), self.sg.place_start(self.grid, (720.0, 0.0, 30.0), (1.0, 0.0, 0.0)),
+                             {}, [], [], relocate.Mover(here["centre"], there["centre"], 0.0),
+                             (points, 20.0, 200.0) if rail else None)
+        with patch.object(self.window, "commit_schedule", side_effect=self.commit), \
+                patch.object(start_tab.rl, "relocate", return_value=plan), \
+                patch.object(start_tab.LevelDialog, "ask", return_value=choices) as ask:
+            self.tab.move_level()
+        self.assertEqual(ask.call_args.args[2], {"vehicles": 6, "pickups": 4, "ramps": 1})
+        return plan
+
+    def test_the_move_dialog_asks_what_to_remove_and_how_the_cameras_go(self):
+        from editor import start_tab
+        counts = {"vehicles": 12, "pickups": 8, "ramps": 0}
+        dialog = start_tab.LevelDialog(self.window, "Move the level?", counts)
+        dialog.withdraw()
+        dialog.accept()                                       # nothing ticked: everything goes with it
+        self.assertEqual(dialog.choices, start_tab.LevelChoices(False, False, False, start_tab.ROAD))
+        dialog = start_tab.LevelDialog(self.window, "Move the level?", counts)
+        dialog.withdraw()
+        dialog.remove["vehicles"].set(True)
+        dialog.cameras.set(start_tab.DRAWN)
+        dialog.accept()
+        self.assertEqual(dialog.choices, start_tab.LevelChoices(True, False, False, start_tab.DRAWN))
+        dialog = start_tab.LevelDialog(self.window, "Clear the level?", counts, cameras=False)
+        dialog.withdraw()
+        self.assertEqual(str(dialog.accept_button.cget("state")), "disabled")     # nothing to remove yet
+        dialog.remove["pickups"].set(True)
+        dialog.changed()
+        self.assertEqual(str(dialog.accept_button.cget("state")), "normal")
+        dialog.destroy()
+        self.assertIsNone(dialog.choices)                     # closed without an answer
+        with patch.object(start_tab.LevelDialog, "wait_window", autospec=True,
+                          side_effect=lambda dialog: dialog.accept()), patch.object(start_tab.LevelDialog, "grab_set"):
+            self.assertEqual(start_tab.LevelDialog.ask(self.window, "Move?", counts), start_tab.LevelChoices())
+
+    def test_a_cancelled_move_changes_nothing(self):
+        before = self.window.get_draft()
+        self.window.schedule = schedule = self.busy_schedule()
+        self.move(None)
+        self.assertIs(self.window.schedule, schedule)
+        self.assertEqual(self.tab.draft(), before[6:])
+
+    def test_a_moved_level_can_leave_its_vehicles_pickups_and_ramps_behind(self):
+        from editor import start_tab
+        tab, window = self.tab, self.window
+        window.schedule = before = self.busy_schedule()
+        plan = self.move(start_tab.LevelChoices(vehicles=True, pickups=True, ramps=True))
+        self.assertEqual([(w.start, w.lanes) for w in window.schedule.waves], [(0.0, ()), (9.0, ())])
+        self.assertEqual((tab.grid.position, tab.grid.pickups, tab.grid.ramps), (plan.grid.position, (), ()))
+        self.assertIn("without its vehicles, pickups and ramps. Give it traffic", window.status.get())
+        self.assertEqual(tab.moved.waves_before, before)
+        with patch.object(window, "commit_schedule", side_effect=self.commit):
+            tab.reset()                                       # Undo all: everything is back
+        self.assertIs(window.schedule, before)
+        self.assertEqual(tab.grid, self.grid)
+        window.schedule = self.busy_schedule()
+        self.move(start_tab.LevelChoices(pickups=True))       # only some of it
+        self.assertEqual(window.schedule, self.busy_schedule())
+        self.assertEqual((len(tab.grid.pickups), len(tab.grid.ramps)), (0, 1))
+
+    def test_a_level_can_be_cleared_where_it_is(self):
+        from editor import start_tab
+        tab, window = self.tab, self.window
+        window.schedule = before = self.busy_schedule()
+        with patch.object(window, "commit_schedule", side_effect=self.commit) as commit, \
+                patch.object(start_tab.LevelDialog, "ask", return_value=None) as ask:
+            tab.clear_level()                                 # cancelled
+            self.assertEqual(ask.call_args.args[2], {"vehicles": 6, "pickups": 4, "ramps": 1})
+            commit.assert_not_called()
+            ask.return_value = start_tab.LevelChoices(vehicles=True, pickups=True)
+            tab.clear_level()
+            self.assertEqual([w.lanes for w in window.schedule.waves], [(), ()])
+            self.assertEqual((tab.grid.pickups, len(tab.grid.ramps)), ((), 1))
+            self.assertIn("Removed: vehicles and pickups.", window.status.get())
+            # The draft keeps it when another event is opened, and Undo all brings everything back.
+            key = window.event.key
+            for other in ((self.a.key, self.b.key)[key == self.a.key], key):
+                window.event_list.selection_set(other)
+                self.root.update()
+                window.select()
+            self.assertIs(tab.cleared, before)
+            tab.reset()
+            self.assertIs(window.schedule, before)
+            self.assertEqual((tab.grid, tab.cleared), (self.grid, None))
+            # Cleared, then moved: Undo all still goes back to the traffic it had.
+            tab.clear_level()
+        window.schedule = self.busy_schedule()
+        self.move(start_tab.LevelChoices())
+        self.assertIs(tab.moved.waves_before, before)
+        self.assertIsNone(tab.cleared)
+
+    def test_a_cleared_level_is_still_moved_from_its_own_junction(self):
+        from dataclasses import replace
+        tab = self.tab
+        near = {"centre": (110.0, 3.8, 30.0), "paths": [0], "used_by": [], "nearest": 0.0, "label": "J0"}
+        at_start = {"centre": (12.0, 2.0, 30.0), "paths": [1], "used_by": [], "nearest": 0.0, "label": "J1"}
+        tab._junctions = {"J0": near, "J1": at_start}
+        self.assertIs(tab._own_junction(), near)              # nearest its pickups
+        tab._set(replace(tab.grid, pickups=()))
+        self.assertIs(tab._own_junction(), near)              # (of the original ones, now that it has none)
+
+    def test_the_cameras_can_keep_the_level_s_own_paths(self):
+        from editor import start_tab
+        tab, window = self.tab, self.window
+        self.camera_files()
+        window.schedule = self.busy_schedule()
+        self.assertEqual(tab.camera_mode.get(), "The level's own paths")
+        plan = self.move(start_tab.LevelChoices(cameras=start_tab.OWN))
+        self.assertEqual(tab.cameras, start_tab.Cameras(start_tab.OWN))
+        self.assertIn("can go through buildings", tab.camera_note.get())
+        export = lambda: window._export_plan(window.event, window.get_draft(), window.initial)[2]
+        self.assertEqual(export()["camera_moves"], (plan.mover,))
+        self.assertNotIn("camera_rail", export())
+        shift = plan.mover.point((0.0, 5.0, 0.0))
+        for found, want in zip(tab._camera_lines["intro"][0], shift):  # the map shows them where they go
+            self.assertAlmostEqual(found, want, places=4)
+        # And back to the automatic way from the list.
+        tab.camera_mode.set("Along the car's road (automatic)")
+        tab.camera_mode_chosen()
+        self.assertIsNone(tab.cameras)
+        self.assertEqual(export()["camera_rail"], plan.rail)
+        self.assertNotIn("camera_moves", export())
+
+    def test_a_camera_path_is_drawn_on_the_map(self):
+        from editor import start_tab
+        tab, window = self.tab, self.window
+        cam = self.camera_files()
+        window.schedule = self.busy_schedule()
+        self.move(start_tab.LevelChoices(cameras=start_tab.DRAWN))
+        self.assertEqual(tab.drawing, "intro")                # after the move the map waits for the first point
+        self.assertEqual(tab.tools.select(), str(tab.camera_page))
+        self.assertIn("go along the car's road until you draw a path", tab.camera_note.get())
+        self.assertNotIn("camera_points", window._export_plan(window.event, window.get_draft(), window.initial)[2])
+        project, scale = tab._frame()
+        places = ((750.0, 40.0), (800.0, 10.0), (880.0, 30.0))
+        with patch.object(tab, "ground", return_value=2.0):
+            for x, z in places:
+                self.click(*project((x, 0.0, z)))
+            self.click(*project((880.0, 0.0, 30.0)))           # a double click adds nothing
+            view = tab.view
+            self.click(200, 100, to=(230, 120))                # a drag moves the map instead
+            self.assertNotEqual(tab.view, view)
+            points = tab.camera_points("intro")
+            self.assertEqual([(round(p.position[0], 3), p.position[1], round(p.position[2], 3)) for p in points],
+                             [(x, 10.0, z) for x, z in places])            # 8 units over the road
+            self.assertEqual({p.look for p in points}, {"crash"})
+            self.assertEqual(tab.tree.item("intro:2", "values")[:2], ("Intro camera 3", "at the crash"))
+            self.assertEqual(tab.selected, ("intro", 2))
+            for x in (900.0, 940.0):                           # the level's path has five keyframes
+                self.click(*tab._frame()[0]((x, 0.0, 30.0)))
+            self.click(*tab._frame()[0]((990.0, 0.0, 30.0)))
+            self.assertEqual(len(tab.camera_points("intro")), 5)
+            self.assertIn("takes 5 points at most", window.status.get())
+            tab.undo_camera_point()                            # right-click: one back
+            self.assertEqual(len(tab.camera_points("intro")), 4)
+            # One point higher, looking at the car; then all of them.
+            self.pick("intro:1")
+            self.assertEqual(tab.camera_height.get(), "8.0")
+            tab.camera_height.delete(0, "end")
+            tab.camera_height.insert(0, "25,5")
+            tab.camera_look.set("looks at the car")
+            tab.apply_camera_point()
+            points = tab.camera_points("intro")
+            self.assertEqual([(p.position[1], p.look) for p in points],
+                             [(10.0, "crash"), (27.5, "car"), (10.0, "crash"), (10.0, "crash")])
+            tab.apply_camera_point(every=True)
+            self.assertEqual({(p.position[1], p.look) for p in tab.camera_points("intro")}, {(27.5, "car")})
+            tab.camera_height.delete(0, "end")
+            tab.apply_camera_point()
+            self.assertIn("Type the camera's height", window.status.get())
+            # Place on map moves the selected point, anywhere on the map.
+            tab.toggle_placing()
+            self.assertIsNone(tab.drawing)
+            tab.press(Mock(x=40, y=50))
+            self.assertFalse(tab.placing)
+            x, z = tab.map_point(40, 50)
+            self.assertEqual(tab.camera_points("intro")[1].position, (x, 27.5, z))
+            tab.remove()
+        drawn = tab.camera_points("intro")
+        self.assertEqual(len(drawn), 3)
+        self.assertIn("Intro camera: 3 of up to 5 points", tab.camera_note.get())
+        self.assertIn("The score camera goes along the car's road", tab.camera_note.get())
+        options = window._export_plan(window.event, window.get_draft(), window.initial)[2]
+        self.assertEqual(options["camera_points"], cam.DrawnCameras(drawn, (), start_tab.crash_centre(tab.grid, tab.moved),
+                                                                    tab.grid.position))
+        self.assertEqual((options["camera_rail"], options["level"]), (tab.moved.rail, window.numbers[window.event.key]))
+        # The map shows the path as the export writes it.
+        data, key = tab._camera_file("intro")
+        made = cam.draw_path(data, key, drawn, True, options["camera_points"].crash, options["camera_points"].car)
+        self.assertEqual(tab._camera_lines["intro"], cam.points(made, key))
+        # Another way and back: the drawn points are kept. Another event and back too. Undo all drops them.
+        for mode in ("Along the car's road (automatic)", "Drawn on the map (by you)"):
+            tab.camera_mode.set(mode)
+            tab.camera_mode_chosen()
+            self.assertEqual(tab.camera_points("intro"), drawn if mode.startswith("Drawn") else ())
+        key = window.event.key
+        for other in ((self.a.key, self.b.key)[key == self.a.key], key):
+            window.event_list.selection_set(other)
+            self.root.update()
+            window.select()
+        self.assertEqual(tab.camera_points("intro"), drawn)
+        with patch.object(window, "commit_schedule", side_effect=self.commit):
+            tab.reset()
+        self.assertIsNone(tab.cameras)
+
+    def test_a_level_that_stays_can_have_drawn_cameras(self):
+        from editor import start_tab
+        tab, window = self.tab, self.window
+        self.camera_files()
+        tab.camera_mode.set("Drawn on the map (by you)")
+        tab.camera_mode_chosen()
+        self.assertIsNone(window._export_plan(window.event, window.get_draft(), window.initial))   # nothing drawn yet
+        with patch.object(tab, "ground", return_value=0.0):
+            tab.toggle_drawing("score")
+            self.assertEqual(tab.draw_buttons["score"].cget("text"), "Stop drawing")
+            for x, y in ((60, 60), (300, 200)):
+                self.click(x, y)
+            tab.toggle_drawing("score")
+        self.assertIsNone(tab.drawing)
+        self.assertEqual(tab.draw_buttons["score"].cget("text"), "Draw score")
+        self.assertIn("The intro camera goes the level's own way", tab.camera_note.get())
+        orders, goals, options = window._export_plan(window.event, window.get_draft(), window.initial)
+        self.assertEqual((options["camera_points"].intro, len(options["camera_points"].score)), ((), 2))
+        self.assertEqual({p.position[1] for p in options["camera_points"].score}, {7.0})
+        self.assertEqual(options["camera_points"].crash, start_tab.crash_centre(self.grid))
+        for absent in ("camera_rail", "camera_moves", "start_grid", "waves"):
+            self.assertNotIn(absent, options)
+
+    def test_without_the_camera_files_nothing_is_drawn(self):
+        self.tab.toggle_drawing("intro")                      # this game folder has no DATA folder
+        self.assertIsNone(self.tab.drawing)
+        self.assertIn("camera file cannot be read", self.window.status.get())
+
+    def test_a_camera_point_stands_over_the_road_of_its_level(self):
+        tab, window = self.tab, self.window
+        window.roads = {"paths": [{"id": 0, "center": [(0.0, 2.0, 0.0), (200.0, 2.0, 0.0)]},      # the street
+                                  {"id": 1, "center": [(100.0, 30.0, -90.0), (100.0, 30.0, 90.0)]},  # a bridge over it
+                                  {"id": 2, "center": [(0.0, 60.0, 400.0), (200.0, 80.0, 400.0)]}]}
+        self.assertEqual(tab.ground((100.0, 0.0, 1.0)), 2.0)          # the start is at height 2
+        self.assertEqual(tab.ground((100.0, 0.0, 60.0)), 30.0)        # only the bridge is near
+        self.assertEqual(tab.ground((150.0, 0.0, 380.0)), 75.0)       # between two points of a road
+        window.roads = {"paths": []}
+        self.assertEqual(tab.ground((0.0, 0.0, 0.0)), self.grid.position[1])
+
+    def test_a_click_on_a_ring_chooses_the_place(self):
+        tab = self.tab
+        here = {"centre": (110.0, 3.8, 30.0), "paths": [0, 1], "used_by": ["x"], "nearest": 0.0, "label": "J0"}
+        there = {"centre": (60.0, 0.0, 90.0), "paths": [2, 3], "used_by": [], "nearest": 790.0, "label": "J1"}
+        tab._junctions = {"J0 · used": here, "J1 · free": there}
+        tab.junction.set("J0 · used")
+        x, y = tab._frame()[0](there["centre"])
+        self.click(x + 30, y + 30)                            # not on it
+        self.click(x, y, to=(x + 40, y))                      # a drag that begins on it
+        self.assertEqual(tab.junction.get(), "J0 · used")
+        x, y = tab._frame()[0](there["centre"])
+        view = tab.view
+        with patch.object(tab, "entry_note", return_value="The car will drive in on road P3."):
+            self.click(x + 4, y - 4)
+        self.assertEqual(tab.junction.get(), "J1 · free")
+        self.assertEqual(tab.move_note.get(), "The car will drive in on road P3.")
+        self.assertEqual(tab.view, view)                      # the map stays where it is
+        self.assertEqual(tab.tools.select(), str(tab.move_page))
+        self.assertIn("J1 chosen", self.window.status.get())
+
+    def test_a_place_chosen_in_the_list_comes_into_view(self):
+        tab = self.tab
+        places = {"J0 · used": (110.0, 3.8, 30.0), "J1 · free": (60.0, 0.0, 90.0), "J2 · free": (3000.0, 0.0, 30.0)}
+        tab._junctions = {label: {"centre": centre, "paths": [0, 1], "used_by": [], "nearest": 0.0, "label": label[:2]}
+                          for label, centre in places.items()}
+        tab._frame()
+        view = tab.view
+        for label, stays in (("J1 · free", True), ("J2 · free", False)):
+            tab.junction.set(label)
+            with patch.object(tab, "entry_note", return_value=""):
+                tab.junction_chosen()
+            self.assertEqual(tab.view == view, stays)
+            self.assertTrue(tab._in_view(places[label]))
+            self.assertTrue(tab._in_view(tab.grid.position))  # with the level
 
     def test_the_draft_is_exported_and_kept_when_switching_events(self):
         tab, window = self.tab, self.window
@@ -717,6 +1078,116 @@ class NativeWaveTabTests(NativeEventGuiTests):
         self.assertEqual(kwargs["expected_waves"], self.base.waves)
         self.assertTrue(window.close())
         self.confirm.assert_not_called()
+
+    def lane_map(self):
+        """Nine roads side by side along x, 40 apart, on a map where a unit is a pixel; returns a click."""
+        def road(z):
+            line = [(0.0, 0.0, z), (150.0, 0.0, z), (300.0, 0.0, z)]
+            return {"center": line, "control_centers": line, "control_distances": [0.0, 150.0, 300.0]}
+        window = self.window
+        window.roads = {"path_count": 9, "paths": [{"id": k, **road(40.0 * k)} for k in range(9)]}
+        self.replace(window, "_map_frame", return_value=(lambda p: (p[0], p[2]), 1.0))
+        window.map_view = (1.0, 2.0, 3.0)
+
+        def click(x, y, to=None):
+            window.map_press(Mock(x=x, y=y))
+            if to is not None:
+                window.map_motion(Mock(x=to[0], y=to[1]))
+            window.map_release(Mock(x=(to or (x, y))[0], y=(to or (x, y))[1]))
+            self.root.update()
+            return window.wave_tree.selection()
+        return click
+
+    def test_a_click_on_the_map_selects_a_vehicle_or_its_lane(self):
+        window = self.window
+        self.pick("w0")
+        click = self.lane_map()
+        self.assertEqual(click(152, 121), ("w0/l0/v0",))      # on road P3 (z 120): a car at 150, a truck at 135
+        self.assertEqual(window.vehicle_value.get(), "150.000")
+        self.assertIn("COMPCAR14 on road P3 selected", window.status.get())
+        self.assertEqual(click(134, 118), ("w0/l0/v1",))
+        self.assertEqual(click(71, 281), ("w0/l1/v0",))       # road P7
+        self.assertEqual(click(161, 122), ("w0/l0",))         # the road, next to its vehicles
+        self.assertIn("Lane P3 of wave 1 selected", window.status.get())
+        self.assertEqual(window.map_view, (1.0, 2.0, 3.0))    # the map stays where it is
+        self.assertEqual(click(250, 140), ("w0/l0",))         # between two roads: nothing new
+        self.assertIn("Nothing there", window.status.get())
+        self.assertEqual(click(71, 281, to=(90, 290)), ("w0/l0",))   # a drag moves the map
+        self.assertNotEqual(window.map_view, (1.0, 2.0, 3.0))
+        self.pick("w1")                                       # in wave 2, road P4 has the traffic
+        self.assertEqual(click(121, 160), ("w1/l0/v0",))
+
+    def test_a_click_on_a_free_road_chooses_it_for_a_new_lane(self):
+        window = self.window
+        self.pick("w0/l0/v0")
+        click = self.lane_map()
+        self.assertEqual(click(220, 161), ("w0",))            # road P4: no traffic there in wave 1
+        self.assertTrue(window.new_lane.get().startswith("P4 · used in wave 2"), window.new_lane.get())
+        self.assertIn("Road P4 chosen", window.status.get())
+        self.assertEqual(window._spot_on(4), 220.0)
+        self.assertIsNone(window._spot_on(3))
+        window.add_lane()
+        lanes = window.schedule.waves[0].lanes
+        self.assertEqual([window.schedule.lane_path(lane) for lane in lanes], [3, 7, 4])
+        self.assertEqual([v.distance for v in lanes[2].vehicles], [220.0])       # where the map was clicked
+        self.assertEqual(lanes[2].entry, self.base.waves[1].lanes[0].entry)      # (the road's entry in wave 2)
+        self.assertIn("where you clicked", window.status.get())
+        self.assertIsNone(window.new_lane_spot)
+        self.assertEqual(click(220, 1), ("w0",))              # road P0: in none of the event's sources
+        self.assertIn("none of this event's traffic sources covers it", window.status.get())
+        self.assertFalse(window.new_lane.get().startswith("P0"))
+
+    def test_pick_on_map_takes_a_click_anywhere_along_a_road(self):
+        window = self.window
+        self.pick("w0")
+        click = self.lane_map()
+        window.toggle_pick_lane()
+        self.assertIn("Click a blue road", window.map_hint.get())
+        click(80, 120)                                        # road P3 has traffic in this wave: not offered
+        self.assertTrue(window.picking_lane)
+        self.assertIn("No free road lane there", window.status.get())
+        click(80, 164)                                        # 70 units from the nearest point of road P4
+        self.assertFalse(window.picking_lane)
+        self.assertTrue(window.new_lane.get().startswith("P4"))
+        self.assertEqual(window.map_hint.get(), ui.MAP_HINTS[0])
+        self.assertEqual(window._spot_on(4), 80.0)
+        window._lane_choice_changed()                         # a choice in the list is of the road only
+        window.add_lane()
+        lane = window.schedule.waves[0].lanes[2]
+        self.assertEqual([v.distance for v in lane.vehicles], [lane.entry + 50.0])
+
+    def test_a_clicked_spot_keeps_the_entry_of_a_new_lane_behind_its_car(self):
+        from dataclasses import replace
+        from resources.traffic_waves import TrafficSource
+        window = self.window
+        window.schedule = replace(self.base, sources=(*self.base.sources, TrafficSource((5,), (0,))))
+        self.pick("w0")
+        self.lane_map()
+        for at, entry in ((290.0, 40.0), (100.0, 0.0)):
+            window.new_lane.set(next(label for label in window.lane_choices if label.startswith("P5 ")))
+            window.new_lane_spot = (window.roads["paths"][5], at)
+            with patch.object(window, "commit_schedule") as commit:
+                window.add_lane()
+            lane = commit.call_args.args[0].waves[0].lanes[-1]
+            self.assertEqual((lane.entry, lane.vehicles[0].distance), (entry, at))
+
+    def test_a_new_lane_takes_a_source_that_makes_the_road_drive(self):
+        from dataclasses import replace
+        from resources.traffic_waves import LaneSpeed, TrafficSource
+        window = self.window
+        first = self.base.waves[0]
+        sources = (*self.base.sources, TrafficSource((5,), (0,)), TrafficSource((5, 6), (0, 4)))
+        window.schedule = replace(self.base, sources=sources, waves=(
+            replace(first, speeds=(*first.speeds, LaneSpeed(3, 0, 60.0))), *self.base.waves[1:]))
+        options = window._lane_options(0)
+        self.assertEqual([pair for label, pair in options.items() if label.startswith("P5 ")], [(3, 0)])
+        self.assertEqual([pair for label, pair in options.items() if label.startswith("P6 ")], [(3, 1)])
+        self.pick("w0")
+        for road, stands in (("P5 ", False), ("P6 ", True)):      # no source gives P6 a speed
+            with patch.object(window, "commit_schedule") as commit:
+                window.new_lane.set(next(label for label in options if label.startswith(road)))
+                window.add_lane()
+            self.assertEqual("its cars stand still" in commit.call_args.args[2], stands)
 
     def test_space_meter_shows_the_room_left_and_explains_a_full_level(self):
         from dataclasses import replace

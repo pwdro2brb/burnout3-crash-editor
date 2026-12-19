@@ -100,6 +100,20 @@ def read_roads(path: Path, *, max_samples_per_path: int = 96) -> dict:
                 section_sha256=hashlib.sha256(section).hexdigest())
 
 
+def nearest_on_line(points, x: float, y: float):
+    """(gap, index, share) of the spot of the line through ``points`` (x, y) nearest to (x, y): it lies after
+    point ``index``, ``share`` of the way to the next one. None for a line of fewer than two points."""
+    best = None
+    for index, ((ax, ay), (bx, by)) in enumerate(zip(points, points[1:])):
+        dx, dy = bx - ax, by - ay
+        length2 = dx * dx + dy * dy
+        share = 0.0 if length2 == 0 else max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / length2))
+        gap = math.hypot(ax + dx * share - x, ay + dy * share - y)
+        if best is None or gap < best[0]:
+            best = (gap, index, share)
+    return best
+
+
 def point_at_distance(path: dict, distance: float):
     """Approximate X/Y/Z of a distance along a path, or None without a distance table."""
     table, centers = path.get('control_distances'), path.get('control_centers')
