@@ -228,10 +228,61 @@ def card(parent, *, padding=14, **grid) -> ttk.Frame:
     return inner
 
 
+def centre(dialog, parent) -> None:
+    """Place ``dialog`` over ``parent``'s window, a little above its middle."""
+    window = parent.winfo_toplevel()
+    dialog.transient(window)
+    dialog.update_idletasks()
+    x = window.winfo_rootx() + (window.winfo_width() - dialog.winfo_reqwidth()) // 2
+    y = window.winfo_rooty() + (window.winfo_height() - dialog.winfo_reqheight()) // 3
+    dialog.geometry(f'+{max(0, x)}+{max(0, y)}')
+
+
+class BigWarning(tk.Toplevel):
+    """A warning nobody misses: a red band with a large title over the text, and two buttons of
+    which the safe one has the focus. ``BigWarning.ask(...)`` waits for the answer (True: go on)."""
+
+    def __init__(self, parent, title, text, accept, *, refuse='Cancel'):
+        super().__init__(parent)
+        self.accepted = False
+        self.title(title)
+        self.configure(background=PALETTE['surface'])
+        self.resizable(False, False)
+        band = tk.Frame(self, background=PALETTE['danger'])
+        band.pack(fill='x')
+        tk.Label(band, text='⚠', background=PALETTE['danger'], foreground='#ffffff',
+                 font=(FAMILY, 44, 'bold')).pack(side='left', padx=(24, 12), pady=12)
+        tk.Label(band, text=title, background=PALETTE['danger'], foreground='#ffffff', justify='left',
+                 wraplength=560, font=(FAMILY, 24, 'bold')).pack(side='left', padx=(0, 24), pady=12)
+        tk.Label(self, text=text, background=PALETTE['surface'], foreground=PALETTE['text'], justify='left',
+                 wraplength=640, font=(FAMILY, 12)).pack(anchor='w', padx=24, pady=(18, 6))
+        buttons = ttk.Frame(self, style='Card.TFrame')
+        buttons.pack(fill='x', padx=24, pady=(10, 20))
+        self.accept_button = ttk.Button(buttons, text=accept, command=self.accept)
+        self.accept_button.pack(side='right', padx=(8, 0))
+        self.refuse_button = ttk.Button(buttons, text=refuse, style='Accent.TButton', command=self.destroy)
+        self.refuse_button.pack(side='right')
+        self.bind('<Escape>', lambda _e: self.destroy())
+
+    def accept(self):
+        self.accepted = True
+        self.destroy()
+
+    @classmethod
+    def ask(cls, parent, title, text, accept, **options) -> bool:
+        dialog = cls(parent, title, text, accept, **options)
+        centre(dialog, parent)
+        dialog.grab_set()
+        dialog.refuse_button.focus_set()
+        dialog.wait_window()
+        return dialog.accepted
+
+
 def banner(parent, textvariable, *, kind='warn', **options) -> tk.Label:
     """A full-width coloured message line (pending creation, density warning...)."""
     colours = {'warn': ('warn_soft', 'warn'), 'info': ('info_soft', 'info'),
                'danger': ('danger_soft', 'danger'), 'ok': ('ok_soft', 'ok')}[kind]
+    options.setdefault('font', (FAMILY, 10, 'bold'))
     return tk.Label(parent, textvariable=textvariable, background=PALETTE[colours[0]],
-                    foreground=PALETTE[colours[1]], font=(FAMILY, 10, 'bold'), anchor='w',
+                    foreground=PALETTE[colours[1]], anchor='w',
                     justify='left', padx=14, pady=10, **options)

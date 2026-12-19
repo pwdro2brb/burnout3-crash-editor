@@ -233,6 +233,16 @@ class TrafficWaveTests(unittest.TestCase):
                                                  replaced))
         self.assertEqual(tw.vehicle_total(schedule), 4 + 2)  # the 20 s truck never enters
 
+    def test_a_level_without_traffic_keeps_its_waves_and_speeds(self):
+        empty = tw.without_traffic(self.schedule)
+        self.assertEqual(tw.vehicle_total(empty), 0)
+        self.assertEqual([(w.start, w.lanes, w.speeds) for w in empty.waves],
+                         [(w.start, (), w.speeds) for w in self.schedule.waves])
+        self.assertEqual((empty.sources, empty.models), (self.schedule.sources, self.schedule.models))
+        data = tw.write_waves(self.bgd, EVENT, empty)              # the block takes it, and new traffic after it
+        self.assertEqual(tw.read_waves(data, EVENT).waves, empty.waves)
+        self.assertEqual(tw.read_waves(tw.write_waves(data, EVENT, self.schedule), EVENT).waves, self.schedule.waves)
+
     def test_density_warning_thresholds_never_block(self):
         self.assertEqual(tw.density_warning(50), "")
         self.assertIn("does not work properly", tw.density_warning(51))
@@ -384,6 +394,10 @@ class WaveExportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "waves changed on disk"):
             prepare_changes(self.root, self.event, orders, waves=self.edited(),
                             expected_waves=self.schedule.waves)
+
+    def test_a_level_without_vehicles_is_not_exported(self):
+        with self.assertRaisesRegex(ValueError, "Example: the level has no traffic vehicles"):
+            prepare_changes(self.root, self.event, GROUPS, waves=tw.without_traffic(self.schedule))
 
     def test_prepare_many_matches_a_single_event_and_rejects_repeats(self):
         from resources.native_edit import prepare_many

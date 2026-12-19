@@ -14,17 +14,19 @@ from tkinter import filedialog, messagebox, ttk
 from editor import theme, user_guide
 from editor.app_paths import home
 from editor.catalog import traffic_catalog
+from editor.camera_tools import OWN, drawn_cameras
 from editor.start_tab import StartTab
 from resources import iso_folder, level_patch, track_transfer as tt
 from resources.crash_events import bgd_path, load_crash_events
 from resources.event_places import level_numbers, places, start_transform
+from resources.goal_text import HIGHEST_ORIGINAL, MAX_BIG_GOAL, MAX_GOAL
 from resources.model_swap import (
     CANDIDATES, GROUP_LABELS, MAX_MODELS, MODEL_SLOT_BYTES, TRAM_MODEL, add_models, budget, can_add,
     candidates_for, extra_models, group_of, header_models, rename_schedule, replace_models, tram_models,
 )
 from resources.native_edit import export_resources, prepare_changes, prepare_many
 from resources.native_iso import export_iso
-from resources.native_roads import point_at_distance, read_roads
+from resources.native_roads import nearest_on_line, point_at_distance, read_roads
 from resources.native_traffic import read_groups
 from resources.start_grid import read_grid
 from resources.traffic_waves import (
@@ -37,13 +39,26 @@ WAVE_HELP = ("A wave loads traffic at a fixed time (wave 1 when the event starts
              "\"on the road\" appear when the wave loads; cars that \"drive in later\" enter at the lane's "
              "entry point at their time.")
 LANE_COLOURS = theme.LANE_COLOURS
-EMPTY_HINT = ("Select a wave, a lane or a vehicle in the list on the left. "
+EMPTY_HINT = ("Select a wave, a lane or a vehicle in the list on the left, or click one on the map. "
               "Tip: select a lane and use \"Add several\" to fill it quickly.")
 KMH_PER_SPEED_UNIT = 1.609344  # the game's speed values read as miles per hour (nominal)
 MAP_HEIGHT_SCALE = 2.0  # the 3D lane map stretches heights so slopes and bridges stand out
+MAP_HINTS = ("Click: select · drag: move · wheel: zoom", "Click: select · right-drag: turn · wheel: zoom")  # 2D, 3D
+MAP_REACH, VEHICLE_REACH = 12, 8   # pixels: how near a click on the lane map must be to a road, and to a vehicle
+LANE_RUN_UP = 250.0     # from a new lane's entry to the car put where the map was clicked (the game: 4 to 1,081 units)
 NOT_LOADED = " — not loaded yet"
 PLAY_NOTE = ("To test it, start THIS new ISO in PCSX2 (System → Boot ISO) and enter the event from the "
              "game menu. A savestate made with the original ISO brings the old event back.")
+# ASSUMPTION A-0005 (resources/goal_text.py): the patched briefing shows goals of seven digits right.
+BIG_GOALS_TITLE = f"EXPERIMENTAL: goals above ${MAX_GOAL:,}"
+BIG_GOALS_TEXT = (
+    f"Burnout 3 was made for goals of up to ${MAX_GOAL:,}. Its highest gold is ${HIGHEST_ORIGINAL:,}.\n\n"
+    f"With this mode on, a goal can go up to ${MAX_BIG_GOAL:,}:\n\n"
+    "•  The level may be IMPOSSIBLE to win. The editor does not check that enough traffic can crash.\n"
+    "•  More traffic does not always help: the game stops working once more than 64 vehicles have crashed.\n"
+    "•  The export also changes the game's program (the space it keeps for each goal's text). "
+    "This was NOT play-tested yet: the numbers on the screen may come out wrong.\n\n"
+    "Keep your original ISO, and beat the level yourself before you share it.")
 
 
 class NativeEventsWindow(tk.Toplevel):
@@ -84,6 +99,7 @@ class NativeEventsWindow(tk.Toplevel):
         self.map_rotate = None
         self.picking_lane = False
         self.lane_choices = {}
+        self.new_lane_spot = None   # (the road, how far along it) where the map was clicked to choose it for a lane
         self.model_choices = {}
         self.labels = {m["asset_id"]: m["category_label"] for m in traffic_catalog()}
         self.numbers = {}
@@ -240,20 +256,48 @@ class NativeEventsWindow(tk.Toplevel):
         self.goal_note = tk.StringVar()
         ttk.Label(limits, textvariable=self.goal_note, style="Warning.TLabel", wraplength=700).grid(
             row=5, column=0, columnspan=4, sticky="w")
+        self.big_goals = tk.BooleanVar(value=False)   # off every time the window opens
+        ttk.Checkbutton(limits, text=f"Experimental: allow goals above ${MAX_GOAL:,}", variable=self.big_goals,
+                        style="Card.TCheckbutton", command=self.big_goals_toggled).grid(
+            row=6, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        self.big_goal_note = tk.StringVar()
+        self.big_goal_banner = theme.banner(limits, self.big_goal_note, kind="danger", wraplength=760,
+                                            font=(theme.FAMILY, 14, "bold"))
+        self.big_goal_banner.grid(row=7, column=0, columnspan=4, sticky="ew", pady=(8, 0))
+        self.big_goal_banner.grid_remove()
+
+    def big_goals_toggled(self):
+        """The experimental mode for goals above MAX_GOAL asks first, with a very large warning."""
+        if self.big_goals.get() and not theme.BigWarning.ask(
+                self, BIG_GOALS_TITLE, BIG_GOALS_TEXT, "I understand, turn it on"):
+            self.big_goals.set(False)
+        self.goals_changed()
 
     def goals_changed(self):
-        """Warn about goals of a million or more: the game's own goals never reach seven digits."""
+        """Warn about goals above MAX_GOAL: the game's own goals never reach seven digits."""
         values = []
         for entry in self.fields:
             try:
                 values.append(int(entry.get()))
             except ValueError:
                 pass
-        big = [v for v in values if v >= 1_000_000]
-        self.goal_note.set(
-            "⚠ Goals can be at most 999,999: the game writes each medal's goal into a 10-character text, so "
-            "$1,000,000 or more runs into the next medal (a gold of 1,400,000 showed as $1,400,000$850,000). "
-            "The export refuses it." if big else "")
+        big, allowed = max(values, default=0), self.big_goals.get()
+        note = ""
+        if big > MAX_BIG_GOAL:
+            note = f"⚠ Goals can be at most {MAX_BIG_GOAL:,}, even in the experimental mode. The export refuses it."
+        elif big > MAX_GOAL and not allowed:
+            note = (f"⚠ Goals can be at most {MAX_GOAL:,}: the game writes each medal's goal into a 10-character "
+                    "text, so $1,000,000 or more runs into the next medal (a gold of 1,400,000 showed as "
+                    "$1,400,000$850,000). The export refuses it, unless you turn on the experimental mode below.")
+        self.goal_note.set(note)
+        if allowed:
+            self.big_goal_note.set(
+                f"⚠ EXPERIMENTAL MODE ON: goals up to ${MAX_BIG_GOAL:,}, NOT play-tested. The game's own gold never "
+                f"passes ${HIGHEST_ORIGINAL:,}: this level may be impossible to win. Beat it yourself before you "
+                "share it.")
+            self.big_goal_banner.grid()
+        else:
+            self.big_goal_banner.grid_remove()
 
     def _trams(self):
         """Models that use a slot besides the six lists: header models (the tram, trains), the tram
@@ -484,14 +528,14 @@ class NativeEventsWindow(tk.Toplevel):
         map_area.rowconfigure(1, weight=1)
         map_bar = ttk.Frame(map_area, style="Card.TFrame")
         map_bar.grid(row=0, column=0, sticky="ew")
-        self.map_hint = tk.StringVar(value="Wheel: zoom · drag: move")
-        ttk.Label(map_bar, textvariable=self.map_hint, style="CardMuted.TLabel").pack(side="left")
+        self.map_hint = tk.StringVar(value=MAP_HINTS[0])
         self.map_3d = tk.BooleanVar(value=False)
         ttk.Checkbutton(map_bar, text="3D", variable=self.map_3d, style="Card.TCheckbutton",
                         command=self.map_mode_changed).pack(side="right", padx=(6, 0))
         ttk.Button(map_bar, text="Whole track", style="Small.TButton", command=self.map_whole_track).pack(side="right")
-        ttk.Button(map_bar, text="Fit", style="Small.TButton", command=self.map_fit_selection).pack(
+        ttk.Button(map_bar, text="Fit", style="Small.TButton", width=-5, command=self.map_fit_selection).pack(
             side="right", padx=(0, 4))
+        ttk.Label(map_bar, textvariable=self.map_hint, style="CardMuted.TLabel").pack(side="left")   # (last: it is cut first)
         self.wave_canvas = tk.Canvas(map_area, background=theme.PALETTE["map_bg"], highlightthickness=1,
                                      highlightbackground=theme.PALETTE["border"], width=320, height=160)
         self.wave_canvas.grid(row=1, column=0, sticky="nsew", pady=(4, 0))
@@ -911,7 +955,9 @@ class NativeEventsWindow(tk.Toplevel):
         ordered = sorted(candidates, key=lambda p: (p not in used_by, p))
         for path in ordered:
             pairs = candidates[path]
-            choice = preferred.get(path) if preferred.get(path) in pairs else pairs[0]
+            # Cars stand still in a lane whose source gives it no speed: take one that drives, if there is one.
+            choice = preferred.get(path) if preferred.get(path) in pairs else next(
+                (pair for pair in pairs if lane_speed(s, wave, *pair)[0]), pairs[0])
             length = self._path_length(path)
             where = (f"used in wave {', '.join(str(n) for n in sorted(used_by[path]))}" if path in used_by
                      else "not used by any wave")
@@ -919,7 +965,8 @@ class NativeEventsWindow(tk.Toplevel):
             options[f"P{path} · {where}{size}"] = choice
         return options
 
-    def _lane_choice_changed(self):
+    def _lane_choice_changed(self, spot=None):
+        self.new_lane_spot = spot
         self.map_focus = "candidate"
         self.map_view = None
         self.draw_waves()
@@ -938,6 +985,7 @@ class NativeEventsWindow(tk.Toplevel):
         previous = getattr(self, "_last_selection", None)
         self._last_selection = (wave, lane)
         if (wave, lane) != previous:
+            self.new_lane_spot = None
             self.map_view = None
             self.map_focus = "selection"
         if self.schedule is None or wave is None:
@@ -1166,20 +1214,27 @@ class NativeEventsWindow(tk.Toplevel):
             self.status.set("Choose a road lane that this wave does not use yet (or pick it on the map).")
             return
         source, slot = choice
+        road = self.schedule.sources[source].paths[slot]
         known = [l for w in self.schedule.waves for l in w.lanes if (l.source, l.slot) == (source, slot)]
         entry = known[0].entry if known else 0.0
+        at, where, spot = entry + 50.0, "50 units after its entry", self._spot_on(road)
+        if spot is not None:
+            at, where = round(spot, 3), "where you clicked"
+            if not known or entry > at:   # in the game's own lanes no car on the road is before the entry
+                entry = max(0.0, round(at - LANE_RUN_UP, 3))
         car = next((m for m in loaded_models(self.schedule)["vehicles"]
                     if vehicle_type_for(self.schedule, m) == 1), None)
         if car is None:
             self.status.set("This event loads no car model to start the lane with.")
             return
-        lane = WaveLane(source, slot, entry, 1, (WaveVehicle(car, distance=entry + 50.0, kind=1),))
+        lane = WaveLane(source, slot, entry, 1, (WaveVehicle(car, distance=at, kind=1),))
         wave = self.schedule.waves[n]
         m = len(wave.lanes)
         self.picking_lane = False
+        stands = "" if lane_speed(self.schedule, n, source, slot)[0] else (
+            " Its lane speed is 0, so its cars stand still: set one above 0 to make them drive.")
         self.commit_schedule(self._with_wave(n, replace(wave, lanes=wave.lanes + (lane,))), f"w{n}/l{m}",
-                             f"Lane P{self.schedule.sources[source].paths[slot]} added with one car 50 units "
-                             "after its entry. Use Add several to fill it.")
+                             f"Lane P{road} added with one car {where}. Use Add several to fill it." + stands)
 
     def remove_lane(self):
         picked = self._need(1)
@@ -1542,7 +1597,7 @@ class NativeEventsWindow(tk.Toplevel):
         return project, scale
 
     def map_mode_changed(self):
-        self.map_hint.set("Right-drag: turn · wheel: zoom" if self._3d() else "Wheel: zoom · drag: move")
+        self.map_hint.set(MAP_HINTS[self._3d()])
         self.draw_waves()
 
     def map_whole_track(self):
@@ -1611,13 +1666,89 @@ class NativeEventsWindow(tk.Toplevel):
 
     def map_release(self, event):
         drag, self.map_drag = self.map_drag, None
-        if drag and not drag[3] and self.picking_lane:
-            self.pick_lane_at(event.x, event.y)
+        if drag and not drag[3]:
+            (self.pick_lane_at if self.picking_lane else self.select_on_map)(event.x, event.y)
+
+    def _road_gaps(self, project, px, py):
+        """(gap in pixels, path id) of every road of the map from a point of it."""
+        hits = ((nearest_on_line([project(p) for p in path["center"]], px, py), index)
+                for index, path in enumerate(self.roads.get("paths") or []))
+        return [(hit[0], index) for hit, index in hits if hit is not None]
+
+    def _spot(self, road, project, px, py):
+        """(the road, how far along it) for its spot nearest to a point of the map; None without its distances."""
+        path = self.roads["paths"][road]
+        table = path.get("control_distances") or []
+        hit = nearest_on_line([project(p) for p in path.get("control_centers") or []], px, py)
+        if hit is None or hit[1] + 1 >= len(table):
+            return None
+        _gap, k, share = hit
+        return path, max(0.0, min(table[k] + (table[k + 1] - table[k]) * share, table[-1] - 10.0))
+
+    def _spot_on(self, road):
+        """How far along ``road`` the map was clicked to choose it for a new lane, or None."""
+        paths, spot = self.roads.get("paths") or [], self.new_lane_spot
+        return spot[1] if spot is not None and road < len(paths) and paths[road] is spot[0] else None
+
+    def select_on_map(self, px, py):
+        """A click on the lane map, in the wave it shows: select the vehicle standing there, else the lane whose
+        road passes there, else choose that road for \"+ Add lane\"."""
+        frame = self._map_frame()
+        if frame is None or self.schedule is None:
+            return
+        project, _scale = frame
+        paths = self.roads.get("paths") or []
+        wave = self.wave_path()[0] or 0
+        lanes = self.schedule.waves[wave].lanes
+        near = []
+        for m, lane in enumerate(lanes):
+            path = self.schedule.lane_path(lane)
+            for k, vehicle in enumerate(lane.vehicles[:lane.initial] if path < len(paths) else ()):
+                point = point_at_distance(paths[path], vehicle.distance)
+                if point:
+                    x, y = project(point)
+                    near.append((math.hypot(x - px, y - py), m, k))
+        if near and min(near)[0] <= VEHICLE_REACH:
+            _gap, m, k = min(near)
+            self._select_row(f"w{wave}/l{m}/v{k}")
+            self.status.set(f"{lanes[m].vehicles[k].model} on road P{self.schedule.lane_path(lanes[m])} selected.")
+            return
+        used = {self.schedule.lane_path(lane): m for m, lane in reversed(list(enumerate(lanes)))}
+        # Between roads side by side, one the wave uses is the likelier choice.
+        gap, road = min(((gap - 3.0 if path in used else gap, path) for gap, path in self._road_gaps(project, px, py)),
+                        default=(math.inf, None))
+        if gap > MAP_REACH:
+            self.status.set("Nothing there: click a vehicle or a road of the map, or zoom in.")
+            return
+        if road in used:
+            self._select_row(f"w{wave}/l{used[road]}")
+            self.status.set(f"Lane P{road} of wave {wave + 1} selected.")
+            return
+        self._select_row(f"w{wave}")
+        label = next((text for text, (source, slot) in self.lane_choices.items()
+                      if self.schedule.sources[source].paths[slot] == road), None)
+        if label is None:
+            self.status.set(f"Road P{road}: none of this event's traffic sources covers it, so it cannot have traffic.")
+        else:
+            self.new_lane.set(label)
+            self.map_focus = "candidate"
+            self.new_lane_spot = self._spot(road, project, px, py)
+            self.status.set(f"Road P{road} chosen, without traffic in wave {wave + 1}: + Add lane puts a car there.")
+        self.draw_waves()
+
+    def _select_row(self, iid):
+        """Select a row of the wave list from the map, which stays where it is."""
+        view = self.map_view
+        self.wave_tree.selection_set(iid)
+        self.wave_tree.see(iid)
+        self.wave_selected()
+        self.map_view = view
+        self.draw_waves()
 
     def toggle_pick_lane(self):
         self.picking_lane = not self.picking_lane
         self.pick_button.configure(text="Click a road on the map…" if self.picking_lane else "Pick on map")
-        self.map_hint.set("Click a blue road to choose it." if self.picking_lane else "Wheel: zoom · drag: move")
+        self.map_hint.set("Click a blue road to choose it." if self.picking_lane else MAP_HINTS[self._3d()])
         if self.picking_lane:
             self.map_whole_track()
 
@@ -1626,25 +1757,16 @@ class NativeEventsWindow(tk.Toplevel):
         frame = self._map_frame()
         if frame is None:
             return
-        project, _scale = frame
-        paths = self.roads.get("paths") or []
-        best = None
         by_path = {self.schedule.sources[s].paths[k]: label for label, (s, k) in self.lane_choices.items()}
-        for path_id, label in by_path.items():
-            if not 0 <= path_id < len(paths):
-                continue
-            for point in paths[path_id]["center"]:
-                x, y = project(point)
-                distance = math.hypot(x - px, y - py)
-                if best is None or distance < best[0]:
-                    best = (distance, label)
-        if best is None or best[0] > 14:
+        gap, road = min(((gap, path) for gap, path in self._road_gaps(frame[0], px, py) if path in by_path),
+                        default=(math.inf, None))
+        if gap > MAP_REACH:
             self.status.set("No free road lane there. Click closer to a road, or zoom in.")
             return
-        self.new_lane.set(best[1])
+        self.new_lane.set(by_path[road])
         self.toggle_pick_lane()
-        self._lane_choice_changed()
-        self.status.set(f"{best[1].split(' · ')[0]} chosen. Click + Add lane to give this wave traffic there.")
+        self._lane_choice_changed(self._spot(road, frame[0], px, py))
+        self.status.set(f"P{road} chosen. Click + Add lane to give this wave traffic there.")
 
     def draw_waves(self):
         c = self.wave_canvas
@@ -1686,6 +1808,10 @@ class NativeEventsWindow(tk.Toplevel):
                 self._arrow(c, paths[candidate], project, theme.PALETTE["accent"])
                 mid = paths[candidate]["center"][len(paths[candidate]["center"]) // 2]
                 x, y = project(mid)
+                spot = self._spot_on(candidate)
+                if spot is not None:
+                    x, y = project(point_at_distance(paths[candidate], spot))
+                    c.create_oval(x - 6, y - 6, x + 6, y + 6, outline=theme.PALETTE["accent"], width=2)
                 c.create_text(x + 6, y - 6, anchor="sw", text=f"new lane P{candidate}", fill=theme.PALETTE["accent"],
                               font=(theme.FAMILY, 9, "bold"))
         for m, lane in lanes:
@@ -1708,9 +1834,10 @@ class NativeEventsWindow(tk.Toplevel):
                 p = point_at_distance(path, v.distance)
                 if p:
                     x, y = project(p)
-                    size = 6 if (m, k) == (lane_index, vehicle_index) else 4
-                    c.create_oval(x - size, y - size, x + size, y + size, fill=colour,
-                                  outline=theme.PALETTE["text"] if size == 6 else "#ffffff")
+                    chosen = (m, k) == (lane_index, vehicle_index)
+                    size = 7 if chosen else 4
+                    c.create_oval(x - size, y - size, x + size, y + size, fill=colour, width=2 if chosen else 1,
+                                  outline=theme.PALETTE["text"] if chosen else "#ffffff")
             mid = path["center"][len(path["center"]) // 2]
             x, y = project(mid)
             c.create_text(x + 6, y + 6, anchor="nw", text=f"P{index}", fill=colour, font=(theme.FAMILY, 9, "bold"))
@@ -1925,9 +2052,9 @@ class NativeEventsWindow(tk.Toplevel):
         if not original:
             return
         name = patches[0].title if len(patches) == 1 else f"{len(patches)} level patches"
-        if any(item.get("moved_to_track") for patch in patches for item in patch.levels) and \
-                "NOT VALIDATED" not in name:
-            name += " (NOT VALIDATED)"   # ASSUMPTION A-0001 (track_transfer.py)
+        if any(item.get("moved_to_track") or item.get("big_goals") for patch in patches for item in patch.levels) \
+                and "NOT VALIDATED" not in name:
+            name += " (NOT VALIDATED)"   # ASSUMPTIONS A-0001 (track_transfer.py) and A-0005 (goal_text.py)
         dest = filedialog.asksaveasfilename(parent=self, title="Choose a new ISO file",
                                             initialdir=str(Path(original).parent), initialfile=name + ".iso",
                                             defaultextension=".iso", filetypes=[("ISO", "*.iso")])
@@ -2074,9 +2201,8 @@ class NativeEventsWindow(tk.Toplevel):
                             else f"  ·  same start as level {', '.join(shared)}" if shared else ""))
 
     def get_draft(self):
-        grid, grid_from, moved = self.start_tab.draft()
         return (self.orders, tuple(entry.get() for entry in self.fields), self.crash_count.get(), self.schedule,
-                self.swaps, self.additions, grid, grid_from, moved)
+                self.swaps, self.additions, *self.start_tab.draft())
 
     def remember_draft(self):
         if self.event:
@@ -2149,10 +2275,10 @@ class NativeEventsWindow(tk.Toplevel):
             grid = None
         wrecks = event.crashbreaker_wrecks
         self.initial = (orders, tuple(format(n, ".9g") for n in event.thresholds),
-                        str(wrecks) if wrecks is not None else "", waves, (), (), grid, None, None)
+                        str(wrecks) if wrecks is not None else "", waves, (), (), grid, None, None, None, None)
         self.initials[event.key] = (event, self.initial)
         (self.orders, fields, count, self.schedule, self.swaps, self.additions,
-         draft_grid, grid_from, moved) = self.drafts.get(event.key, self.initial)
+         draft_grid, grid_from, moved, cameras, cleared) = self.drafts.get(event.key, self.initial)
         if moved is not None and moved.track:
             # The level was moved to another track: edit it there (show_level_on).
             try:
@@ -2161,7 +2287,7 @@ class NativeEventsWindow(tk.Toplevel):
                 self._load_roads(moved.track)
             except (OSError, ValueError) as exc:
                 self.status.set(f"The level cannot be shown on {moved.track}: {exc}")
-        self.start_tab.load(self.event, self.track_bytes, grid, draft_grid, grid_from, moved)
+        self.start_tab.load(self.event, self.track_bytes, grid, draft_grid, grid_from, moved, cameras, cleared)
         try:
             self._rebuild_draft()
         except ValueError as exc:
@@ -2244,7 +2370,7 @@ class NativeEventsWindow(tk.Toplevel):
 
     def _export_plan(self, event, draft, initial, track_draft=None):
         """(orders, goals, prepare_changes options) for one event's draft, or None if unchanged."""
-        orders, fields, count, schedule, swaps, additions, grid, grid_from, moved = draft
+        orders, fields, count, schedule, swaps, additions, grid, grid_from, moved, cameras, _cleared = draft
         title = event.title.strip()
         try:
             goals = tuple(map(int, fields)) if fields != initial[1] else None
@@ -2269,10 +2395,13 @@ class NativeEventsWindow(tk.Toplevel):
             base = read_waves(track_draft, event.event_offset)
         waves = schedule if schedule is not None and base is not None and schedule.waves != base.waves else None
         grid_changed = grid is not None and (grid != initial[6] or grid_from is not None)
+        drawn = drawn_cameras(cameras, grid, moved, initial[6])
         if (goals is None and wrecks is None and orders == initial[0] and waves is None
-                and not swaps and not additions and not grid_changed and moved is None):
+                and not swaps and not additions and not grid_changed and moved is None and drawn is None):
             return None
         options = {"expected_orders": initial[0], "crashbreaker_wrecks": wrecks}
+        if goals is not None and max(goals) > MAX_GOAL and self.big_goals.get():
+            options["big_goals"] = True
         if waves is not None:
             options.update(waves=waves, expected_waves=initial[3].waves)
         if swaps:
@@ -2285,8 +2414,8 @@ class NativeEventsWindow(tk.Toplevel):
                 options["start_grid_from"] = self.events[grid_from]
         if moved is not None:
             # "Move the whole level": the intro and score cameras follow the car's road at the new place
-            # (or, for a move without one, the level's turns and shifts).
-            if moved.rail is not None:
+            # (or, when the level's own paths were chosen, the level's turns and shifts).
+            if moved.rail is not None and (cameras is None or cameras.mode != OWN):
                 options.update(camera_rail=moved.rail, level=self.numbers.get(event.key))
             else:
                 options.update(camera_moves=moved.movers, level=self.numbers.get(event.key))
@@ -2297,6 +2426,8 @@ class NativeEventsWindow(tk.Toplevel):
                                expected_start_grid=initial[6])
                 options.pop("expected_waves", None)
                 options.pop("start_grid_from", None)
+        if drawn is not None:
+            options.update(camera_points=drawn, level=self.numbers.get(event.key))
         return orders, goals, options
 
     def export(self, to_iso):
@@ -2331,8 +2462,8 @@ class NativeEventsWindow(tk.Toplevel):
             elif plan is None:
                 return
         if not jobs:
-            self.status.set("Change a model, a goal, the Crashbreaker wrecks, a traffic wave or the start "
-                            "and pickups first.")
+            self.status.set("Change a model, a goal, the Crashbreaker wrecks, a traffic wave, the start, the "
+                            "pickups or a camera first.")
             return
         if to_iso:
             known = iso_folder.source_iso(game)   # the ISO an "Open ISO…" folder was copied from
@@ -2343,8 +2474,13 @@ class NativeEventsWindow(tk.Toplevel):
             if not source:
                 return
             name = event.title.strip() if len(jobs) == 1 else f"{len(jobs)} events"
+            marks = []
             if any("transfer" in p[2] for _e, _d, p in jobs):
-                name += " - moved to another track (NOT VALIDATED)"   # ASSUMPTION A-0001 (track_transfer.py)
+                marks.append("moved to another track")   # ASSUMPTION A-0001 (track_transfer.py)
+            if any(p[2].get("big_goals") for _e, _d, p in jobs):
+                marks.append("goals above 999999")       # ASSUMPTION A-0005 (goal_text.py)
+            if marks:
+                name += f" - {', '.join(marks)} (NOT VALIDATED)"
             dest = filedialog.asksaveasfilename(parent=self, title="Choose a new ISO file", initialdir=game.parent,
                     initialfile=name + " - edited.iso", defaultextension=".iso",
                     filetypes=[("ISO", "*.iso")])

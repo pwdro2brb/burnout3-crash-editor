@@ -41,6 +41,28 @@ Evidence (USA disc, all 36 track files):
 ASSUMPTION A-0003 (NOT VALIDATED): the glowing barriers stand on the edges of the
 area covered by corridors whose kind is not 5 (the "open" area); a car outside it
 meets a wall.
+
+The race route (Walls.route_way): when a car has no stretch yet, the game's tracking
+(FUN_0014ca20) calls FUN_00148a80 with the car's position, and the car takes the
+stretch found there and the way its corridor runs. The search runs on the vector unit
+(0x148B7C-0x148BA4), in single precision: the centre of a stretch is
+(((v0 + v1) + v2) + v3) * 0.25 with the corners in the order of its record (left and
+right of the section, then of the next one), the distance is ((dx^2 + dy^2) + dz^2),
+and a stretch wins only when its distance is strictly smaller, so the first one found
+keeps a tie. Every step rounds toward zero, as the PS2 does and as PCSX2 does with its
+default VU rounding mode (Chop/Zero; the user's setting, and the game database sets no
+other for this game). Where two corridors share their corners in opposite order (the two
+passes of the race along one street of Tropical Drive) the two distances are equal or one
+rounding step apart, so the rounding decides which pass, and with it which way, the game
+takes. In every original level the stretch found runs the car's way; in the play tests,
+moved starts where it ran the other way had the red barrier in front of the car (levels
+2, 4 and 26 of a test, level 4 of the mega test). Of the three starts played on that
+street of Tropical Drive (levels 4 and 6 of the mega test, and the level moved there in
+the merged ISO), only this arithmetic gives the pass the play tests showed for all three:
+rounding to nearest would put the barrier in front of the car in level 6, double precision
+in the moved level (ledger .investigations/event-places). The editor asks for the same
+answer at the start and at points around it (ROUTE_JITTER), so a start that rests on a
+rounding step is not used.
 """
 from __future__ import annotations
 
@@ -53,6 +75,10 @@ ENTRY_COUNT, ENTRY_TABLE, VERTICES = 0x04, 0x14, 0x20
 ENTRY_SIZE, VERTEX_SIZE, RECORD_SIZE = 0x10, 0x10, 10
 LOOP = 0x10000
 CLOSED_KIND = 5         # ASSUMPTION A-0003: the kind of section the walls close off
+# Points around a start where the game must find the same way: the car may settle a little before its first
+# tracking (x, y, z offsets in units).
+ROUTE_JITTER = ((0.0, 0.0, 0.0), (0.0, -0.5, 0.0), (0.0, 0.5, 0.0), (0.25, 0.0, 0.0), (-0.25, 0.0, 0.0),
+                (0.0, 0.0, 0.25), (0.0, 0.0, -0.25))
 CAR_HALF_WIDTH = 1.25   # a car is about 2.5 units wide
 STRAIGHT_AHEAD = 45.0   # room the car needs ahead of its start before a wall (97 of the 100 originals have it)
 SPOT_MARGIN = 20.0      # the drive is checked up to this far before the junction: original
@@ -66,6 +92,7 @@ class Corridor:
     loop: bool
     sections: tuple     # ((left x, z), (right x, z)) per cross section
     kinds: tuple        # the kind of each stretch between two cross sections
+    heights: tuple = ()  # (left y, right y) per cross section
 
 
 def _u32(data, offset):
@@ -100,7 +127,8 @@ def read_corridors(bgd: bytes) -> list[Corridor]:
         kinds = tuple(bgd[entry + c + RECORD_SIZE * i + 3] & 7 for i in range(n - 1))
         sections = tuple(((points[left][0], points[left][2]), (points[right][0], points[right][2]))
                          for left, right in pairs)
-        corridors.append(Corridor(k, loop, sections, kinds))
+        heights = tuple((points[left][1], points[right][1]) for left, right in pairs)
+        corridors.append(Corridor(k, loop, sections, kinds, heights))
     return corridors
 
 
@@ -113,12 +141,53 @@ def _in_triangle(p, a, b, c):
     return not ((d1 < 0 or d2 < 0 or d3 < 0) and (d1 > 0 or d2 > 0 or d3 > 0))
 
 
+def single(value: float) -> float:
+    """``value`` rounded to the nearest single-precision float."""
+    return struct.unpack("<f", struct.pack("<f", value))[0]
+
+
+def chopped(value: float) -> float:
+    """``value`` as a single-precision float rounded toward zero, as the PS2 rounds."""
+    near = single(value)
+    if abs(near) > abs(value):
+        near = struct.unpack("<f", struct.pack("<I", struct.unpack("<I", struct.pack("<f", near))[0] - 1))[0]
+    return near
+
+
+def _game_centre(corners):
+    """The centre of a stretch's four corners ((x, y, z) each, in the order of its record) as FUN_00148a80
+    computes it."""
+    return tuple(chopped(chopped(chopped(chopped(corners[0][k] + corners[1][k]) + corners[2][k])
+                                 + corners[3][k]) * 0.25) for k in range(3))
+
+
+def _game_gap(centre, point):
+    """The squared distance from ``point`` to ``centre`` as FUN_00148a80 computes it."""
+    d = [chopped(centre[k] - point[k]) for k in range(3)]
+    return chopped(chopped(chopped(d[0] * d[0]) + chopped(d[1] * d[1])) + chopped(d[2] * d[2]))
+
+
 class Walls:
     """The open area of a track (corridors whose kind is not CLOSED_KIND) and tests against it."""
 
     def __init__(self, corridors):
         self.corridors = list(corridors)
         self._cells = {}
+        # (centre (x, y, z), the game's single-precision centre, way (dx, dz)) of each stretch the game's
+        # route search takes, in the order it looks at them.
+        self._route = []
+        for corridor in self.corridors:
+            s, h = corridor.sections, corridor.heights
+            if len(s) < 2 or corridor.kinds[0] == CLOSED_KIND:
+                continue
+            for i in range(len(s) - 1):
+                (l0, r0), (l1, r1) = s[i], s[i + 1]
+                (y0, y1), (y2, y3) = (h[i], h[i + 1]) if h else ((0.0, 0.0), (0.0, 0.0))
+                corners = ((l0[0], y0, l0[1]), (r0[0], y1, r0[1]), (l1[0], y2, l1[1]), (r1[0], y3, r1[1]))
+                centre = tuple(sum(c[k] for c in corners) / 4 for k in range(3))
+                dx, dz = (l1[0] + r1[0] - l0[0] - r0[0]) / 2, (l1[1] + r1[1] - l0[1] - r0[1]) / 2
+                length = math.hypot(dx, dz) or 1.0
+                self._route.append((centre, _game_centre(corners), (dx / length, dz / length)))
         for corridor in self.corridors:
             s = corridor.sections
             for i in range(len(s) - 1):
@@ -144,6 +213,41 @@ class Walls:
         length = math.hypot(direction[0], direction[1]) or 1.0
         rx, rz = -direction[1] / length, direction[0] / length
         return all(self.open_at((x + rx * o, z + rz * o)) for o in (-half_width, 0.0, half_width))
+
+    def _near(self, point, reach=0.0):
+        """The route stretches that could be the game's nearest to ``point`` or to a point within ``reach``
+        of it, in the game's order (a margin wide enough for any single-precision rounding)."""
+        x, y, z = point
+        gaps = [(c[0] - x) ** 2 + (c[1] - y) ** 2 + (c[2] - z) ** 2 for c, _game, _way in self._route]
+        if not gaps:
+            return []
+        limit = (math.sqrt(min(gaps)) + 2 * reach + 0.5) ** 2 * 1.02 + 1.0
+        return [entry for entry, gap in zip(self._route, gaps) if gap <= limit]
+
+    @staticmethod
+    def _pick(candidates, point):
+        """The way of the stretch FUN_00148a80 finds for ``point`` among ``candidates``: the smallest
+        single-precision distance, the first one found on a tie."""
+        p = tuple(single(v) for v in point)
+        best = None
+        for _centre, game, way in candidates:
+            gap = _game_gap(game, p)
+            if best is None or gap < best[0]:
+                best = (gap, way)
+        return None if best is None else best[1]
+
+    def route_way(self, point):
+        """The way ((dx, dz), a unit vector) the race route runs where the game takes a car at ``point``
+        ((x, y, z)) to be: the stretch its nearest-section search (FUN_00148a80) finds, computed as the
+        module notes say. None when the track has no such stretch."""
+        point = tuple(point) if len(point) == 3 else (point[0], 0.0, point[1])
+        return self._pick(self._near(point), point)
+
+    def route_ways(self, point) -> list:
+        """route_way at ``point`` and at the points ROUTE_JITTER around it."""
+        point = tuple(point) if len(point) == 3 else (point[0], 0.0, point[1])
+        candidates = self._near(point, max(math.hypot(*o) for o in ROUTE_JITTER))
+        return [self._pick(candidates, tuple(point[k] + offset[k] for k in range(3))) for offset in ROUTE_JITTER]
 
     def straight_run(self, point, direction, limit=300.0, step=0.5, half_width=CAR_HALF_WIDTH) -> float:
         """How far a car can drive straight from ``point`` along ``direction`` before it meets a wall."""

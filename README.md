@@ -107,26 +107,34 @@ python -B scripts/editor/run_editor.py
    default name, `Burnout 3 - Takedown (USA)`).
 2. Pick an event, for example **Grand Slam**.
 3. In **Traffic waves**, the timeline shows when each wave loads and when late cars drive
-   in. Select a wave, a lane or a vehicle in the list and the panel shows only what can be
-   changed there: a wave's start time and the road lanes it can add (also pickable on the
-   map), a lane's **speed**, entry point and **Add several** (a queue on the road or a
-   stream of cars that drive in later, previewed on the map), or one vehicle's model,
-   colour and position/time. Any traffic model can be chosen; one the event does not load
+   in. Select a wave, a lane or a vehicle in the list, or click a vehicle or a road on
+   the map, and the panel shows only what can be changed there: a wave's start time and
+   the road lanes it can add (also pickable on the map), a lane's **speed**, entry point
+   and **Add several** (a queue on the road or a stream of cars that drive in later,
+   previewed on the map), or one vehicle's model, colour and position/time. Any traffic
+   model can be chosen; one the event does not load
    yet is added to it. In **Models and goals**, replace or add models, or change the goals
-   (at most $999,999 each: the game's medal text has room for 10 characters) and the
-   Crashbreaker count. In **Start and pickups**, move the car's start along a
-   road, and place, add, remove or change the bonus pickups (boost, cash, x2, x4…) and
-   the ramps; pickups shown in grey only appear in other Crash modes. **Move the whole
-   level** puts the level (start, pickups, ramps, traffic and the intro and score
-   cameras) at another junction of the track, including junctions no level uses, or at
-   any spot of a road (**Road spot**, then click the road: highways have few junctions).
-   The intro and score cameras get new paths along the car's road there. Traffic lanes
-   whose road has no counterpart at the new place are recreated on another road there
-   instead of being left out. The car always drives in towards the track's higher
-   streaming sections, through consecutive ones, as in the original levels, so the
-   game's red barrier stays behind it, and it starts and drives inside the roads the game
-   leaves open, with room ahead before the glowing walls that close the other roads (the
-   note under the list names the road it takes, or says why no road can be used).
+   (at most $999,999 each: the game's medal text has room for 10 characters; an
+   experimental mode, not validated, makes room for goals up to $9,999,999) and the
+   Crashbreaker count. In **Start and pickups**, move the car's start along a road, and
+   place, add, remove or change the bonus pickups (boost, cash, x2, x4…) and the ramps;
+   pickups shown in grey only appear in other Crash modes. **Move level** puts the whole
+   level (start, pickups, ramps, traffic and the intro and score cameras) at another
+   junction of the track, including junctions no level uses (click a ring on the map), or
+   at any spot of a road (**Road spot**, then click the road: highways have few
+   junctions). It asks whether to remove the level's vehicles, pickups and ramps, to
+   build the place from zero, and how the cameras go: along the car's road there
+   (automatic), by the level's own paths moved with it, or through the points you draw on
+   the map (the **Cameras** page does the same for a level that did not move; drawn paths
+   were not played yet). Traffic lanes whose road has no counterpart at the new place are
+   recreated on another road there instead of being left out. The car always drives in
+   towards the track's higher streaming sections, through consecutive ones, and the way
+   the race route runs where it starts (on a street the race takes both ways, the way the
+   game's own arithmetic picks), as in the original levels, so the game's red barrier
+   stays behind it; on a track that does not loop it keeps away from the end. It starts
+   and drives inside the roads the game leaves open, with room ahead before the glowing
+   walls that close the other roads (the note under the list names the road it takes, or
+   says why no road can be used).
    **Experimental, not validated:** the **track** list also offers 32 other tracks: first
    the 15 without Crash events (the M and P tracks but EU_M1_V1 and US_P2_V1, and
    AS_C1_V2), then the 18 with levels of their own, which stay as they are.

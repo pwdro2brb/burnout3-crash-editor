@@ -374,7 +374,7 @@ def _elf_offset(exe: bytes, address: int, size: int) -> int:
         kind, offset, start, _physical, file_size = struct.unpack_from("<5I", exe, table + 32 * index)
         if kind == 1 and start <= address and address + size <= start + file_size:
             return offset + address - start
-    raise ValueError("The executable has no code at the track lookup's address.")
+    raise ValueError("The executable has no code at the address to patch.")
 
 
 def elf_crc(exe: bytes) -> int:
@@ -385,15 +385,15 @@ def elf_crc(exe: bytes) -> int:
     return crc
 
 
-def _crc_word(exe: bytes) -> int:
-    """CRC_WORD, after checking that it lies after the program headers and before every loaded byte."""
+def _crc_word(exe: bytes, word: int = CRC_WORD) -> int:
+    """``word``, after checking that it lies after the program headers and before every loaded byte."""
     table, = struct.unpack_from("<I", exe, 0x1C)
     count, = struct.unpack_from("<H", exe, 0x2C)
     segments = [struct.unpack_from("<5I", exe, table + 32 * index) for index in range(count)]
     loaded = [offset for _kind, offset, _start, _physical, size in segments if size]
-    if not (table + 32 * count <= CRC_WORD and CRC_WORD + 4 <= min(loaded, default=0)):
+    if not (table + 32 * count <= word and word + 4 <= min(loaded, default=0)):
         raise ValueError("The executable has no unused header bytes to keep its CRC with.")
-    return CRC_WORD
+    return word
 
 
 def patch_track_lookup(exe: bytes, *, original_sha256: str | None = None) -> bytes:

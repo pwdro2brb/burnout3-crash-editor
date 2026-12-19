@@ -12,10 +12,9 @@ from resources.crash_events import (
     CrashEvent, CRASHBREAKER_OFFSET, STAGE_KEYS, STAGE_STRIDE, THRESHOLDS_OFFSET, bgd_path, stagehed_path,
 )
 from resources.native_traffic import read_groups, reorder_groups
+from resources.goal_text import MAX_BIG_GOAL, MAX_GOAL, big_goals as needs_wide_text, patch_goal_text
 from resources.model_swap import add_models, replace_models
 from resources.start_grid import read_grid, write_grid
-
-MAX_GOAL = 999_999  # "$999,999" fits the game's medal text; "$1,000,000" overflows into the next medal
 from resources.traffic_waves import read_waves, write_waves
 
 
@@ -31,8 +30,8 @@ def _checked_descriptor(data, start, event, values, wrecks):
 def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
                     expected_orders=None, crashbreaker_wrecks=None, waves=None, expected_waves=None,
                     model_swaps=None, model_additions=None, start_grid=None, start_grid_from=None,
-                    expected_start_grid=None, camera_moves=(), camera_rail=None, level=None, transfer=None,
-                    current=None):
+                    expected_start_grid=None, camera_moves=(), camera_rail=None, camera_points=None, level=None,
+                    transfer=None, big_goals=False, current=None):
     """Return relative path -> (source, replacement). Omitted fields retain each original value.
 
     ``waves`` is a WaveSchedule from resources.traffic_waves; ``expected_waves``
@@ -51,6 +50,8 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
     level's intro camera (DATA/INTRO.KFS) and score camera (DATA/AFTER.KFS, found by ``level``,
     the level number 1-100) are laid along the car's road at the new place. Without it,
     ``camera_moves`` (the movers of the moves, in order) move and turn both cameras like the start.
+    ``camera_points`` (camera_paths.DrawnCameras, NOT VALIDATED) then lays the cameras it has a path
+    for through the points drawn in the editor. All three need ``level``.
 
     ``transfer`` = (track, movers) moves the level to another track first (experimental,
     resources/track_transfer.py, NOT VALIDATED): that track's file gets the level's stage, with
@@ -60,6 +61,10 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
     name. Every other option then applies to the level there: ``waves``, ``start_grid``,
     ``expected_start_grid`` and the model options in that track's terms, ``expected_orders`` and
     the goals as on the level's own track (``expected_waves`` is not checked).
+
+    ``big_goals`` allows goals above MAX_GOAL, up to MAX_BIG_GOAL (experimental,
+    resources/goal_text.py, NOT VALIDATED): the executable then gets more room for the goals'
+    texts in the briefing (ASSUMPTION A-0005).
 
     ``current`` chains several events into one export: a dict of relative path ->
     bytes already edited by earlier calls. This call starts from those bytes,
@@ -92,6 +97,9 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
         edited_track = add_models(edited_track, event.event_offset, model_additions)
     edited_track = reorder_groups(edited_track, event.event_offset, orders)
     if waves is not None:
+        if not any(lane.vehicles for wave in waves.waves for lane in wave.lanes):
+            raise ValueError(f"{event.title.strip()}: the level has no traffic vehicles (the game's own levels have 15 "
+                             "or more). Add some in Traffic waves before you export it.")
         edited_track = write_waves(edited_track, event.event_offset, waves)
     if expected_start_grid is not None and read_grid(track, event.bgd_stage_offset) != expected_start_grid:
         raise ValueError("The event's start grid changed on disk. Reopen the extracted folder.")
@@ -112,10 +120,12 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
         if (len(thresholds) != 3 or any(type(n) is not int or not 0 < n <= 0x7fffffff for n in thresholds)
                 or not thresholds[0] > thresholds[1] > thresholds[2]):
             raise ValueError("Use three positive whole-number goals in decreasing order.")
-        if max(thresholds) > MAX_GOAL:
+        if needs_wide_text(thresholds) and not big_goals:
             raise ValueError(f"Goals can be at most {MAX_GOAL:,}: the game writes each medal's goal into a "
                              "10-character text, so $1,000,000 runs into the next one (a gold of 1,400,000 "
-                             "showed as $1,400,000$850,000).")
+                             "showed as $1,400,000$850,000). The experimental mode for bigger goals goes past it.")
+        if max(thresholds) > MAX_BIG_GOAL:
+            raise ValueError(f"Goals can be at most {MAX_BIG_GOAL:,}, even in the experimental mode.")
         raw = struct.pack("<3f", *thresholds)
         if struct.unpack("<3f", raw) != tuple(thresholds):
             raise ValueError("One of the goals loses precision in the game's number format.")
@@ -133,16 +143,28 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
         edited_stage = edited_stage[:stage_pos] + raw + edited_stage[stage_pos + len(raw):]
         edited_track = edited_track[:track_pos] + raw + edited_track[track_pos + len(raw):]
     cameras = {}
-    if camera_rail is not None or camera_moves:
+    if camera_rail is not None or camera_moves or camera_points is not None:
         if level is None:
             raise ValueError("The level number is needed to move the score camera.")
         try:
             if camera_rail is not None:
                 cameras = cam.rail_level_cameras(root, event.key, level, camera_rail, current)
-            else:
+            elif camera_moves:
                 cameras = cam.move_level_cameras(root, event.key, level, camera_moves, current)
+            if camera_points is not None:
+                cameras.update(cam.draw_level_cameras(root, event.key, level, camera_points,
+                                                      {**(current or {}), **cameras}))
         except ValueError as exc:
             raise ValueError(f"{event.title.strip()}: {exc}") from exc
+    executable = None
+    if thresholds is not None and needs_wide_text(thresholds):
+        # ASSUMPTION A-0005 (goal_text.py): the briefing then shows goals of seven digits right.
+        try:
+            original_executable = (Path(root) / tt.EXECUTABLE).read_bytes()
+        except OSError as exc:
+            raise ValueError(f"Goals above {MAX_GOAL:,} also change the game's executable, and this folder has "
+                             f"no {tt.EXECUTABLE}.") from exc
+        executable = patch_goal_text((current or {}).get(tt.EXECUTABLE) or original_executable)
     camera_originals = {rel: (Path(root) / rel).read_bytes() for rel in cameras}
     cameras_moved = any(data != (current or {}).get(rel, camera_originals[rel]) for rel, data in cameras.items())
     if stage == edited_stage and track == edited_track and not cameras_moved and transfer is None:
@@ -151,6 +173,8 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
     if current is not None:
         current[stage_rel], current[track_rel] = edited_stage, edited_track
         current.update(cameras)
+        if executable is not None:
+            current[tt.EXECUTABLE] = executable
     changes = {rel: (old, new)
                for rel, old, new in ((stage_rel, original_stage, edited_stage), (track_rel, original_track, edited_track),
                                      *((rel, camera_originals[rel], data) for rel, data in cameras.items()))
@@ -159,6 +183,8 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
         changes[tt.PRGDATA] = ((Path(root) / tt.PRGDATA).read_bytes(), current[tt.PRGDATA])
         # ASSUMPTION A-0002 (track_transfer.py): the patched lookup makes the Crash menus load the new track.
         changes[tt.EXECUTABLE] = ((Path(root) / tt.EXECUTABLE).read_bytes(), current[tt.EXECUTABLE])
+    elif executable is not None and executable != original_executable:
+        changes[tt.EXECUTABLE] = (original_executable, executable)
     return changes
 
 
@@ -199,7 +225,8 @@ def export_resources(root: Path, parent: Path, event, changes) -> Path:
     allowed = {stagehed_path(root).relative_to(root).as_posix()}
     allowed |= {bgd_path(root, item.track).relative_to(root).as_posix() for item in events}
     allowed |= {cam.INTRO, cam.AFTER}   # the level's cameras, when "Move the whole level" moved them
-    allowed |= {tt.PRGDATA, tt.EXECUTABLE}   # the slot's pair and the track lookup, when a level moved to another track
+    # The slot's pair and the track lookup, when a level moved to another track; the goals' text room.
+    allowed |= {tt.PRGDATA, tt.EXECUTABLE}
     if not changes or not all(rel in allowed or re.fullmatch(r"TRACKS/(US|EU|AS)/[CMP][0-9]+_V[0-9]+/GAMEDATA\.BGD", rel)
                               for rel in changes):
         raise ValueError("Unexpected files in the export.")
