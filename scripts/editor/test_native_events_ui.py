@@ -617,8 +617,8 @@ class StartTabTests(NativeEventGuiTests):
             self.assertIs(entries.call_args.args[3], there)
             self.assertIs(entries.call_args.kwargs["walls"], walls)
             self.assertEqual(tab.move_note.get(), "The car will drive in on road P49. 1 other road cannot be used: "
-                                                  "from there the drive would run against the track's streaming "
-                                                  "sections (the game's red barrier) or skip some.")
+                                                  f"from there {start_tab.rl.AGAINST}.")
+            self.assertIn("race route runs the other way", start_tab.rl.AGAINST)
             entries.return_value = [(16, 600.0, False, True), (49, 400.0, True, True), (50, 500.0, True, False)]
             tab.junction_chosen()
             self.assertTrue(tab.move_note.get().endswith(" 1 other road cannot be used: a wall of the game on the "
@@ -628,7 +628,7 @@ class StartTabTests(NativeEventGuiTests):
             self.assertTrue(tab.move_note.get().startswith("⚠ Every road into this place"))
             entries.return_value = [(16, 600.0, False, True)]
             tab.junction_chosen()
-            self.assertTrue(tab.move_note.get().startswith("⚠ No road into this junction"))
+            self.assertTrue(tab.move_note.get().startswith("⚠ No road into this place"))
             tab.junction.set("J0 · 2 roads · used")
             tab.junction_chosen()
             self.assertEqual(tab.move_note.get(), "The level is at this junction now.")

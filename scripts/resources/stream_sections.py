@@ -11,11 +11,23 @@ size, 0), then four corners (x, y, z, w) of the section's area; the next record
 starts ``size`` bytes later. Every section has two records. A start lies inside
 the quadrilateral of its section (seen from above); where two sections overlap
 the lower number is the one the originals use.
+
+FUN_00302d20 loads two windows around that number: 9 sections from 4 before it and 17
+from 8 before it, counting past the last section into the first ones. FUN_00302160 moves
+both on by one section whenever the car is in a section ahead of the middle one, and never
+back. On a track that does not loop (the point-to-point race tracks), counting past the last
+section loads the far start of the track; no original Crash event starts on such a track,
+and a level moved two sections from the end of one lost the ground's collision after a short
+drive (the user's play test of the mega test ISO), so moved levels keep END_MARGIN sections
+from the end there (ASSUMPTION A-0004).
 """
 from __future__ import annotations
 
+import math
 from pathlib import Path
 import struct
+
+END_MARGIN = 8         # ASSUMPTION A-0004: the second window reaches 8 sections past the car's
 
 SECTION_FIELD = 0x40   # in each 0x50-byte start transform of resource 0
 
@@ -107,6 +119,37 @@ def skips(sections, start_section: int, drive) -> list[int]:
         else:
             result.append(index)
             current = min(found, key=lambda o: abs(o - current))
+    return result
+
+
+def _centre(areas):
+    area = areas[0]
+    return sum(c[0] for c in area) / len(area), sum(c[1] for c in area) / len(area)
+
+
+def loops(sections) -> bool:
+    """Whether the last section joins the first, as on every track with Crash levels; on a
+    point-to-point race track the last section lies thousands of units from the first."""
+    numbers = sorted(sections)
+    gaps = sorted(math.dist(_centre(sections[a]), _centre(sections[b])) for a, b in zip(numbers, numbers[1:])
+                  if b == a + 1)
+    if not gaps:
+        return True
+    return math.dist(_centre(sections[numbers[-1]]), _centre(sections[numbers[0]])) <= 3.0 * gaps[len(gaps) // 2]
+
+
+def near_end(sections, points, margin=END_MARGIN) -> list[int]:
+    """Indices of ``points`` that, on a track that does not loop, only sections within ``margin`` of
+    the last hold: there the streamer would load the far start of the track as the next sections
+    (ASSUMPTION A-0004). Points outside every section do not count."""
+    if loops(sections):
+        return []
+    last = max(sections)
+    result = []
+    for index, point in enumerate(points):
+        found = containing(sections, point)
+        if found and all(number > last - margin for number in found):
+            result.append(index)
     return result
 
 

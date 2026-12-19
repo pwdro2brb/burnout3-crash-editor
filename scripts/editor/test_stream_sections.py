@@ -62,6 +62,18 @@ class StreamSectionTests(unittest.TestCase):
         sections[5] = sections.pop(1)  # the area after section 0 now belongs to section 5
         self.assertEqual(ss.skips(sections, 0, drive), [10])  # x 110: from section 0 straight into 5
 
+    def test_a_track_that_does_not_loop_has_an_end(self):
+        line = {n: [square(100 * n, -50, 100 * n + 100, 50)] for n in range(20)}
+        self.assertFalse(ss.loops(line))
+        points = [(150.0, 0.0, 0.0), (1150.0, 0.0, 0.0), (1250.0, 0.0, 0.0), (1950.0, 0.0, 0.0), (5000.0, 0.0, 0.0)]
+        self.assertEqual(ss.near_end(line, points), [2, 3])   # sections 12 and 19 of 0-19; x 5000 is in none
+        ring = {n: [square(1000 * math.cos(n * math.pi / 10) - 50, 1000 * math.sin(n * math.pi / 10) - 50,
+                           1000 * math.cos(n * math.pi / 10) + 50, 1000 * math.sin(n * math.pi / 10) + 50)]
+                for n in range(20)}
+        self.assertTrue(ss.loops(ring))
+        self.assertEqual(ss.near_end(ring, [(1000 * math.cos(1.9 * math.pi), 0.0, 1000 * math.sin(1.9 * math.pi))]),
+                         [])
+
     def test_a_moved_start_takes_its_section_and_the_back_slots_along(self):
         first = bytearray(resource0(start=(50.0, 2.0, 0.0)))
         for k in range(1, 6):  # back slots 6 units behind the car (it faces +x)
