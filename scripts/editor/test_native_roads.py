@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from resources.native_roads import read_roads
+from resources.native_roads import nearest_on_line, read_roads
 
 
 def make_track(start=2048, controls=3):
@@ -81,6 +81,14 @@ class NativeRoadsTests(unittest.TestCase):
         struct.pack_into('<f', data, 2048 + 0x100 + 16 * 9, float('nan'))
         with self.assertRaisesRegex(ValueError, 'non-finite'):
             self.parse(data, max_samples_per_path=2)
+
+    def test_the_nearest_spot_of_a_line_is_on_its_stretches(self):
+        line = [(0.0, 0.0), (100.0, 0.0), (100.0, 50.0)]
+        self.assertEqual(nearest_on_line(line, 40.0, 3.0), (3.0, 0, 0.4))       # between two points
+        self.assertEqual(nearest_on_line(line, 104.0, 25.0), (4.0, 1, 0.5))
+        self.assertEqual(nearest_on_line(line, 103.0, 54.0), (5.0, 1, 1.0))     # past the end
+        self.assertEqual(nearest_on_line([(5.0, 5.0), (5.0, 5.0)], 5.0, 6.0), (1.0, 0, 0.0))
+        self.assertIsNone(nearest_on_line(line[:1], 0.0, 0.0))
 
     def test_sampling_budget_must_be_bounded_integer(self):
         for value in (True, 1, 1.5, 257):

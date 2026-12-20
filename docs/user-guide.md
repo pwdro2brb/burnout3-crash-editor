@@ -18,8 +18,8 @@ Both have a **Help** button that opens this page. You need your own ISO of
 - [Editing levels on the disc](#editing-levels-on-the-disc):
   [traffic waves](#traffic-waves), [a lane](#a-lane), [a vehicle](#a-vehicle),
   [models and goals](#models-and-goals), [start and pickups](#start-and-pickups),
-  [moving the whole level](#move-the-whole-level), [building the ISO](#build-the-iso),
-  [sharing](#share-your-levels), [limits](#limits)
+  [moving the whole level](#move-the-whole-level), [cameras](#cameras),
+  [building the ISO](#build-the-iso), [sharing](#share-your-levels), [limits](#limits)
 - [Live editing in PCSX2](#live-editing-in-pcsx2):
   [connect and pause](#connect-and-pause), [choose vehicles](#choose-vehicles),
   [add vehicles behind](#add-vehicles-behind), [top view](#top-view),
@@ -67,7 +67,10 @@ change everything: how many cars, which models and the distance between them.
   wave, also to another level of the same track; **Export JSON…** and **Import JSON…**
   save the waves to a file and load them back.
 - The **map** (yellow circle) shows the level and always marks where the player starts
-  (red arrow), to use as a reference. Wheel: zoom; drag: move.
+  (red arrow), to use as a reference. Wheel: zoom; drag: move. Click a vehicle to select
+  it, or a road to select the lane this wave has there. A road with no lane in this wave
+  is chosen for **+ Add lane** instead, and the new lane's first car goes where you
+  clicked.
 - The **wave panel** (green circle):
   - **Loads at (seconds)** is when the wave appears: type it and click **Apply**. Wave 1
     cannot move or be removed; **Remove wave** removes the others.
@@ -133,6 +136,14 @@ Click the **Models and goals** tab (black circle).
   short text, so a bigger number runs into the next medal on screen, and the editor
   refuses it. **Wrecks for Crashbreaker (6–15)** is how many vehicles must crash before
   the Crashbreaker is ready.
+- **Experimental: allow goals above $999,999** is for very hard levels. The editor shows a
+  large warning first; then each goal can go up to $9,999,999, and the export also changes
+  the game's program so that the longer numbers fit on screen. The highest gold of the
+  original levels is $850,000, so a level like this may be impossible to win: beat it
+  yourself before you share it. The bigger numbers were not seen in the game yet, so the
+  new ISO's name says NOT VALIDATED.
+
+![The goals with the experimental mode on](images/guide/big-goals.png)
 
 ### Start and pickups
 
@@ -144,48 +155,90 @@ Click the **Start and pickups** tab (black circle).
   level. **Shown in** says in which modes each one appears: **normal** is the
   single-player Crash, **A** the split-screen versus and **B** the co-op. Pickups in grey
   do not appear in a normal Crash.
-- The controls (red circle):
-  - **Pickup** is the type of the pickup selected in the list (boost, cash, multipliers…):
-    choose another type to change it.
-  - **normal**, **A** and **B** are the modes the pickup appears in: tick all three to have
-    it in every mode.
-  - **Apply** saves the changes of the selected pickup.
-  - **Place on map** moves the selected start, pickup or ramp: click it, then a road on the
+- The buttons under the list (red circle) work on the item you selected in it:
+  - **Place on map** moves the start, pickup or ramp: click the button, then a road on the
     map (green circle).
-  - **Flip** turns the selected start, pickup or ramp around (180°).
+  - **Flip** turns it around (180°).
+  - **Remove** removes the pickup or ramp.
+  - **Undo all** brings back the level's original start, pickups, ramps and cameras, and
+    undoes a move of the whole level.
+- The map (green circle) shows the pickups, the ramps and the player's start. Click one to
+  select it. The rings are the track's junctions: click one to choose it as the level's
+  new place (see [Move the whole level](#move-the-whole-level)).
+- The purple circle holds three pages: **Pickups and ramps**, **Move level** and
+  **Cameras**. The first one has:
+  - **Pickup**, the type of the selected pickup (boost, cash, multipliers…): choose another
+    type to change it. **normal**, **A** and **B** are the modes it appears in: tick all
+    three to have it in every mode. **Apply** saves the changes.
   - **+ Pickup** and **+ Ramp** add one: click the button, then a road on the map.
-    **Remove** removes the selected pickup or ramp.
+  - **Remove all vehicles, pickups…** empties the level so that you can build it from zero:
+    tick what goes (the vehicles, the pickups, the ramps). The waves stay, without lanes.
   - **Copy all from** and **Copy** take the start, the pickups and the ramps of another
     level of the same track (the traffic does not change).
-  - **Undo all** brings back the level's original start, pickups and ramps, and undoes a
-    move of the whole level.
-- The map (green circle) shows the pickups, the ramps and the player's start.
 
 #### Move the whole level
 
-The most interesting part (purple circle) moves the whole level to another place: the
-start, the pickups, the ramps, the traffic, and the intro and score cameras.
+![The Move level page, with J0 chosen on the map](images/guide/move-level.png)
 
-1. In **Move the whole level · track**, choose the track: the level's own track or another
-   one (experimental, see below). The tracks with no levels come first, such as the long
-   race tracks, then the tracks that have levels, each with how many.
-2. In **to**, choose where the crash happens: a junction (the list says which ones no
-   level uses, on another track too), or click **Road spot** and then any spot of a road on
-   the map.
-3. Click **Move level**.
+The most interesting part: the **Move level** page (purple circle) moves the whole level
+to another place, with its start, pickups, ramps, traffic, and intro and score cameras.
+
+1. In **Track**, choose the track: the level's own track or another one (experimental, see
+   below). The tracks with no levels come first, such as the long race tracks, then the
+   tracks that have levels, each with how many.
+2. In **Place**, choose where the crash happens: a junction (the list says which ones no
+   level uses, on another track too). You can also click its ring on the map (green
+   circle): no level uses the green ones. For any other place, click **Road spot** and
+   then a road on the map. The note under the buttons says which road the car drives in
+   on, or why a road cannot be used.
+3. Click **Move level**. A window says what the move does and asks how to do it:
+
+![The window that asks how to move the level](images/guide/move-dialog.png)
+
+- **Vehicles and pickups**: they all go with the level. Tick the ones you would rather
+  remove, to build the new place from zero.
+- **Cameras**: choose **Automatic** to let the editor lay both cameras along the car's
+  road, **The level's own camera paths** to take the original ones along (they were made
+  for the old place, so here they can go through buildings or the ground), or **I choose**
+  to draw where each camera flies. You can change this later in the [Cameras](#cameras)
+  page.
 
 The editor tries to take all the vehicles of the Traffic waves tab and all the pickups to
 the new place, but it can't always fit everything perfectly: check them afterwards. That
 is why it is best to move the level first, before you edit the waves or the pickups, and
-only if you want the crash somewhere else. The intro and score cameras work at any new
-place. The note under the buttons says which road the car drives in on, or why a road
-cannot be used.
+only if you want the crash somewhere else.
 
 A move to another track is experimental and not validated. The level takes the place of
 that track's online race stage, so each track takes one moved level; the track's own levels
 stay as they are, and trams go with the level. Only the offline single race on such a
 track was checked (see the
 [README](../README.md#make-a-new-version-of-a-crash-event)).
+
+#### Cameras
+
+![The Cameras page with two drawn paths](images/guide/cameras.png)
+
+A level has two cameras: the **intro**, which shows the place before you drive, and the
+**score** camera, which shows the wrecks after the crash. The **Cameras** page (purple
+circle) chooses how they go, in a level you moved or in any other:
+
+1. Click **Draw intro** or **Draw score**, then click the map (green circle) where the
+   camera flies, in order. A right-click takes the last point back. Click **Stop drawing**
+   when the path is ready.
+2. The points are now in the list, with their numbers on the map (purple: intro; teal:
+   score). Select one to move it with **Place on map**, to remove it, or to change its
+   **height** over the road and, for the intro, what it looks at: ahead, the crash or the
+   car. **Apply** changes that point and **To all** every point of that camera.
+
+The list at the top of the page goes back to the automatic path or to the level's own one,
+and your points are kept. **Show on the map** shows or hides both paths.
+
+- The score camera shows only the part of its path near the wrecks, and it always looks
+  ahead: draw it through the crash area.
+- The intro keeps its time (9 to 18 seconds, depending on the level), so a longer path
+  flies faster. The page warns when it flies faster than any of the game's own.
+- The map shows only the roads, so a camera can go through a building or a tree. Drawn
+  paths were not played yet: watch both cameras before you share the level.
 
 ### Build the ISO
 
@@ -212,6 +265,10 @@ kilobytes) with only your edits: share that, not the ISO. **Level patches…** �
 Every level has limits on what it can hold, and each tab shows how close you are: the
 traffic space under the waves list, the 12 model slots in Models and goals, and the
 pickups (20 per mode) and ramps (5) in Start and pickups.
+
+The game has a limit of its own in the crash: it has room for 64 crashed vehicles, and a
+truck with its trailer takes the room of two. When one more crashes, the game breaks. The
+editor warns about levels with that many vehicles, but it does not stop you.
 
 ## Live editing in PCSX2
 

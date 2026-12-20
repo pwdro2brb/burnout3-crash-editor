@@ -624,7 +624,9 @@ def _normalised(wave: TrafficWave) -> TrafficWave:
 
 # Vehicle counts reported by the user's play tests. The editors warn; they never block.
 DENSITY_WARNING = 50   # above this the game does not work properly (lost physics or rendering)
-DENSITY_CRASH = 64     # around this many crashed vehicles the game crashed
+# Around this many crashed vehicles the game crashed. It keeps 64 records for them (a truck with a
+# trailer takes two) and FUN_001b41d0 does not check that one is free (docs/high-density-experiments.md).
+DENSITY_CRASH = 64
 
 
 def density_warning(vehicles: int, original: int | None = None) -> str:
@@ -639,10 +641,16 @@ def density_warning(vehicles: int, original: int | None = None) -> str:
     if type(original) is int and vehicles <= original:
         return ""
     if vehicles >= DENSITY_CRASH:
-        return (f"{vehicles} vehicles: from {DENSITY_CRASH} on is where the game crashed in tests "
-                f"(crashed vehicles). Above {DENSITY_WARNING} it does not work properly.")
+        return (f"{vehicles} vehicles: the game has room for {DENSITY_CRASH} crashed ones (a truck with its trailer "
+                f"takes two) and crashed in tests past that. Above {DENSITY_WARNING} it does not work properly.")
     return (f"{vehicles} vehicles: above {DENSITY_WARNING} the game does not work properly "
             "(lost physics or rendering).")
+
+
+def without_traffic(schedule: WaveSchedule) -> WaveSchedule:
+    """The schedule with no lane, and so no vehicle, in any wave: the waves keep their times and lane
+    speeds, ready for new traffic (some of the game's own waves have no lane either)."""
+    return replace(schedule, waves=tuple(replace(wave, lanes=()) for wave in schedule.waves))
 
 
 def vehicle_total(schedule: WaveSchedule) -> int:

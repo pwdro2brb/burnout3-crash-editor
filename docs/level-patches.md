@@ -46,13 +46,15 @@ so the person who receives the patch needs their own original ISO.
 - Two patches that change the **same level**, or the same byte to different values, are
   refused. Keep one of them.
 - Levels moved to other tracks share one change of the executable (the track lookup), so
-  several moved levels can go together.
+  several moved levels can go together. So do levels with goals above $999,999 (the
+  [room for the goals' text](native-crash-events.md#goals-above-999999)); the two changes have
+  no byte in common.
 - A patch made **on top of an edited ISO** (see below) continues that ISO's edits and may
   change the same levels again. It needs the patches of that ISO, even when it changes
   other files, since it names that ISO's executable; the editor and `patches.py` put them
   before it. Its notes name that ISO.
-- An ISO that holds a level moved to another track is named NOT VALIDATED, as when the
-  editor builds it directly.
+- An ISO that holds a level moved to another track, or one with a goal above $999,999, is
+  named NOT VALIDATED, as when the editor builds it directly.
 
 ## Keep editing an edited ISO
 
@@ -71,7 +73,7 @@ A level patch is UTF-8 JSON:
 | `format`, `version` | `"burnout3-crash-editor level patch"`, `1`. |
 | `game` | `serial` (`SLUS-21050`) and `executable_sha256`, the SHA-256 of the executable on the disc the patch was made on: the original game's, or the edited ISO's it continues. |
 | `title`, `notes` | Free text (the title is at most 200 characters). |
-| `levels` | For each level changed: `level` (1–100), `title`, `track`, the `files` that hold its changes, and `moved_to_track` when the level moved to another track. |
+| `levels` | For each level changed: `level` (1–100), `title`, `track`, the `files` that hold its changes, `moved_to_track` when the level moved to another track and `big_goals` (`true`) when it has a goal above $999,999. |
 | `files` | For each file changed: `path` on the disc, `size`, `original_sha256`, `patched_sha256` and `runs`. |
 | `runs` | Changed bytes as `"OFFSET:BYTES"` strings in hexadecimal, in file order, for example `"1A2B0:0000fa45"`. |
 

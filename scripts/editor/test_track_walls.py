@@ -87,6 +87,44 @@ class TrackWallsTests(unittest.TestCase):
         run = self.walls.straight_run((10.0, 0.0), (1.0, -1.0))
         self.assertAlmostEqual(run, 5.0 * 2 ** 0.5 - tw.CAR_HALF_WIDTH, delta=1.0)
 
+    def test_the_route_runs_the_way_of_the_nearest_stretch_the_game_would_find(self):
+        # The road runs east; the closed band beside it is left out even where it is nearer.
+        self.assertEqual(self.walls.route_way((50.0, 1.0, 0.0)), (1.0, 0.0))
+        self.assertEqual(self.walls.route_way((50.0, 1.0, -20.0)), (1.0, 0.0))
+        # A westbound road 10 units above the eastbound one: the car on the upper one takes its way.
+        upper = tw.Corridor(4, False, tuple(reversed(strip(-5, 5))), (0,) * 10,
+                            tuple((11.0, 11.0) for _ in range(11)))
+        walls = tw.Walls(tw.read_corridors(self.data) + [upper])
+        self.assertEqual(walls.route_way((50.0, 11.0, 0.0)), (-1.0, 0.0))
+        self.assertEqual(walls.route_way((50.0, 1.0, 0.0)), (1.0, 0.0))
+        self.assertIsNone(tw.Walls([]).route_way((0.0, 0.0, 0.0)))
+
+    def test_where_two_passes_share_a_street_the_game_s_rounding_picks_the_pass(self):
+        # One stretch run east by corridor 0 and west by corridor 1, which lists the same corners in the
+        # opposite order (as the two passes of the race along a street of Tropical Drive do).
+        def passes(xs):
+            corners = [((xs[0], 5.0), (xs[1], -5.0)), ((xs[2], 5.0), (xs[3], -5.0))]
+            east = tw.Corridor(0, False, tuple(corners), (0,), ((0.0, 0.0), (0.0, 0.0)))
+            west = tw.Corridor(1, False, tuple((r, l) for l, r in reversed(corners)), (0,), ((0.0, 0.0), (0.0, 0.0)))
+            return east, west
+        east, west = passes([0.0, 0.0, 10.0, 10.0])
+        # Whole numbers add up exactly: the two centres are the same, so the first corridor wins everywhere.
+        self.assertEqual(tw.Walls([east, west]).route_way((6.0, 0.0, 1.0)), (1.0, 0.0))
+        self.assertEqual(tw.Walls([west, east]).route_way((4.0, 0.0, 1.0)), (-1.0, 0.0))
+        # Here the westbound pass's centre comes out one rounding step further east, so east of the centres
+        # the game takes the westbound pass, which double precision would call a tie.
+        xs = [tw.single(x) for x in (765.343, 765.284, 772.569, 773.36)]
+        east, west = passes(xs)
+        walls = tw.Walls([east, west])
+        centre = sum(xs) / 4
+        self.assertEqual(walls.route_way((centre - 1.0, 0.0, 0.0)), (1.0, 0.0))
+        self.assertEqual(walls.route_way((centre + 1.0, 0.0, 0.0)), (-1.0, 0.0))
+        self.assertEqual(set(walls.route_ways((centre + 1.0, 0.0, 0.0))), {(-1.0, 0.0)})
+        self.assertEqual(set(walls.route_ways((centre + 0.1, 0.0, 0.0))), {(1.0, 0.0), (-1.0, 0.0)})  # too near
+        self.assertEqual(tw.chopped(1.0 + 2 ** -30), 1.0)
+        self.assertEqual(tw.chopped(-(1.0 + 2 ** -30)), -1.0)
+        self.assertEqual(tw.single(1.0 + 2 ** -24 + 2 ** -30), 1.0 + 2 ** -23)
+
     def test_a_closed_loop_has_one_record_per_stretch(self):
         ring = [((0.0, 5.0), (0.0, -5.0)), ((50.0, 5.0), (50.0, -5.0)), ((50.0, 25.0), (50.0, 15.0)),
                 ((0.0, 5.0), (0.0, -5.0))]

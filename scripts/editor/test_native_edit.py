@@ -14,7 +14,9 @@ from resources.crash_events import (
     CrashEvent, CRASHBREAKER_OFFSET, STAGE_KEYS, STAGE_STRIDE, STAGE_TABLE,
     THRESHOLDS_OFFSET, bgd_path, stagehed_path,
 )
-from resources.native_edit import export_resources, prepare_changes
+from editor.test_goal_text import fake_executable
+from resources.goal_text import EXECUTABLE, patch_goal_text
+from resources.native_edit import export_resources, prepare_changes, prepare_many
 from resources.native_traffic import reorder_groups
 
 
@@ -119,7 +121,26 @@ class NativeEditTests(unittest.TestCase):
         # "$1,400,000" overflows the 10-character medal text into the next one in the game.
         with self.assertRaisesRegex(ValueError, "at most 999,999"):
             prepare_changes(self.root, self.event, GROUPS, (1_400_000, 850_000, 550_000))
-        self.assertTrue(prepare_changes(self.root, self.event, GROUPS, (999_999, 850_000, 550_000)))
+        plan = prepare_changes(self.root, self.event, GROUPS, (999_999, 850_000, 550_000), big_goals=True)
+        self.assertEqual(set(plan), {self.stage_name, self.track_name})   # the game's own text is enough
+
+    def test_the_experimental_mode_takes_bigger_goals_with_more_room_in_the_executable(self):
+        goals, exe = (9_999_999, 1_000_000, 550_000), fake_executable()
+        with self.assertRaisesRegex(ValueError, "no SLUS_210.50"):
+            prepare_changes(self.root, self.event, GROUPS, goals, big_goals=True)
+        (self.root / EXECUTABLE).write_bytes(exe)
+        with self.assertRaisesRegex(ValueError, "at most 9,999,999"):
+            prepare_changes(self.root, self.event, GROUPS, (10_000_000, 2, 1), big_goals=True)
+        plan = prepare_changes(self.root, self.event, GROUPS, goals, big_goals=True)
+        self.assertEqual(set(plan), {self.stage_name, self.track_name, EXECUTABLE})
+        self.assertEqual(plan[EXECUTABLE], (exe, patch_goal_text(exe)))
+        for name, offset in ((self.stage_name, self.event.stage_offset), (self.track_name, self.event.bgd_stage_offset)):
+            self.assertEqual(struct.unpack_from("<3f", plan[name][1], offset + THRESHOLDS_OFFSET), goals)
+        self.assertEqual(prepare_many(self.root, [(self.event, GROUPS, goals, {"big_goals": True})]), plan)
+        folder = export_resources(self.root, self.output, self.event, plan)
+        self.assertEqual((folder / EXECUTABLE).read_bytes(), patch_goal_text(exe))
+        (self.root / EXECUTABLE).write_bytes(patch_goal_text(exe))          # an ISO that already has the room
+        self.assertNotIn(EXECUTABLE, prepare_changes(self.root, self.event, GROUPS, goals, big_goals=True))
 
     def test_reject_changed_group_order_even_on_goals_only_export(self):
         self.track.write_bytes(reorder_groups(self.track.read_bytes(), EVENT, self.new_order))
@@ -203,6 +224,34 @@ class NativeEditTests(unittest.TestCase):
         self.assertEqual(cam.points(plan[cam.INTRO][1], other), [(1.0, 0.0, 1.0)])   # another level's intro
         with self.assertRaisesRegex(ValueError, "level number is needed"):
             prepare_changes(self.root, self.event, GROUPS, camera_rail=STRAIGHT)
+
+    def test_drawn_cameras_go_over_the_way_the_level_s_cameras_go(self):
+        from editor.test_camera_paths import STRAIGHT, camera_file
+        from resources import camera_paths as cam, relocate
+        key = encode_identifier(self.event.key)
+        intro = camera_file(((key, ((10.0, 2.0, 0.0), (20.0, 2.0, 0.0)), 0.0),))
+        after = camera_file(((cam.after_key(5), ((10.0, 2.0, 0.0),) * 3, 20.0),))
+        (self.root / cam.INTRO).write_bytes(intro)
+        (self.root / cam.AFTER).write_bytes(after)
+        line = (cam.CameraPoint((0.0, 9.0, 0.0), "crash"), cam.CameraPoint((50.0, 9.0, 0.0)))
+        crash, car = (50.0, 0.0, 90.0), (-40.0, 0.0, 0.0)
+        # A level that was not moved: only the camera that was drawn changes.
+        plan = prepare_changes(self.root, self.event, GROUPS, level=5,
+                               camera_points=cam.DrawnCameras(line, (), crash, car))
+        self.assertEqual(set(plan), {cam.INTRO})
+        self.assertEqual(plan[cam.INTRO], (intro, cam.draw_path(intro, key, line, True, crash, car)))
+        # A moved one: the other camera still follows the car's road, or moves with the level.
+        mover = relocate.Mover((0.0, 0.0, 0.0), (100.0, 5.0, 0.0), 0.0)
+        for option, score in ((dict(camera_rail=STRAIGHT), cam.follow_rail(after, cam.after_key(5), STRAIGHT, False)),
+                              (dict(camera_moves=(mover,)), cam.move_camera(after, cam.after_key(5), mover))):
+            plan = prepare_changes(self.root, self.event, GROUPS, level=5,
+                                   camera_points=cam.DrawnCameras(line, (), crash, car), **option)
+            self.assertEqual(cam.points(plan[cam.INTRO][1], key), [(0.0, 9.0, 0.0), (50.0, 9.0, 0.0)])
+            self.assertEqual(plan[cam.AFTER][1], score)
+        with self.assertRaisesRegex(ValueError, "level number is needed"):
+            prepare_changes(self.root, self.event, GROUPS, camera_points=cam.DrawnCameras(line))
+        with self.assertRaisesRegex(ValueError, "^Example: Intro camera: Draw between 2 and 2 camera points"):
+            prepare_changes(self.root, self.event, GROUPS, level=5, camera_points=cam.DrawnCameras(line[:1]))
 
     def test_readback_error_leaves_no_partial_copy(self):
         plan = prepare_changes(self.root, self.event, self.new_order, self.new_goals)

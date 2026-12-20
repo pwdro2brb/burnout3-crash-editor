@@ -149,7 +149,8 @@ class RelocateTests(unittest.TestCase):
         sections = {0: [quad(-400, -400, 400, 400)],
                     10: [quad(1500, -400, 1900, 400)],                       # west of the new junction
                     11: [quad(1900, -100, 2100, 100)],                       # the new junction
-                    12: [quad(2100, -400, 2700, 400), quad(1900, 100, 2100, 400), quad(1900, -400, 2100, -100)]}
+                    12: [quad(2100, -400, 2700, 400), quad(1900, 100, 2100, 400), quad(1900, -400, 2100, -100)],
+                    13: [quad(-400, 400, 400, 800)]}                          # next to section 0: a loop
         self.assertLess(rl.relocate(self.schedule, self.grid, roads, old, new).grid.at[0], -0.99)  # longest road
         plan = rl.relocate(self.schedule, self.grid, roads, old, new, sections=sections)
         self.assertGreater(plan.grid.at[0], 0.99)  # in from the west, eastbound
@@ -262,22 +263,61 @@ class WallTests(unittest.TestCase):
                                  (sg.Pickup(5, 1, (5.0, 1.8, 60.0)),), ())
 
     def test_roads_the_game_closes_with_walls_are_not_used(self):
-        # Only the east-west road through the new junction is open; the game closes the north-south one.
+        # Only the east-west road through the new junction is open (its route runs east); the game closes
+        # the north-south one.
         walls = tw.Walls([east(0, 1650, 2350, -12, 12)])
         plan = rl.relocate(self.schedule, self.grid, ROADS, self.old, self.new, walls=walls)
-        self.assertGreater(abs(plan.grid.at[0]), 0.99)       # in on the east-west road
-        self.assertIn("Not used: P6, P7 (a wall of the game on the way or right ahead of the start).", plan.notes)
+        self.assertGreater(plan.grid.at[0], 0.99)       # in eastbound on the east-west road
         self.assertTrue(any(note.startswith("The drive stays inside the roads the game leaves open; the car has ")
                             for note in plan.notes))
         entries = rl.entry_roads(self.grid, ROADS, self.old, self.new, walls=walls)
         self.assertEqual({path: clear for path, _length, _reaches, clear in entries},
                          {4: True, 5: True, 6: False, 7: False})
+        # With an open northbound corridor south of the junction, crossed by a closed band, the northbound
+        # road runs the route's way but meets the band.
+        walls = tw.Walls([east(0, 1650, 2350, -12, 12), north(1, -400, -80, 1988, 2012),
+                          north(2, -80, -60, 1988, 2012, kind=tw.CLOSED_KIND), north(3, -60, -12, 1988, 2012)])
+        plan = rl.relocate(self.schedule, self.grid, ROADS, self.old, self.new, walls=walls)
+        self.assertGreater(plan.grid.at[0], 0.99)
+        self.assertIn("Not used: P6 (a wall of the game on the way or right ahead of the start).", plan.notes)
         # A closed band across the eastbound lane on the way to the junction closes that road too.
         walls = tw.Walls([east(0, 1650, 1880, -12, 12), east(1, 1880, 1900, -12, 0, kind=tw.CLOSED_KIND),
                           east(2, 1880, 1900, 0, 12), east(3, 1900, 2350, -12, 12)])
         entries = rl.entry_roads(self.grid, ROADS, self.old, self.new, walls=walls)
         self.assertEqual({path: clear for path, _length, _reaches, clear in entries},
                          {4: False, 5: True, 6: False, 7: False})
+
+    def test_the_car_comes_in_the_way_the_race_route_runs(self):
+        # The route runs west along the east-west road: coming in eastbound the car would face the red
+        # barrier the game puts behind it as the route runs, so it comes in westbound.
+        walls = tw.Walls([corridor(0, list(reversed(east(0, 1650, 2350, -12, 12).sections)))])
+        self.assertEqual(walls.route_way((1800.0, 0.0, -5.0)), (-1.0, 0.0))
+        plan = rl.relocate(self.schedule, self.grid, ROADS, self.old, self.new, walls=walls)
+        self.assertLess(plan.grid.at[0], -0.99)
+        entries = rl.entry_roads(self.grid, ROADS, self.old, self.new, walls=walls)
+        self.assertEqual({path: reaches for path, _length, reaches, _clear in entries},
+                         {4: False, 5: True, 6: False, 7: False})
+        with self.assertRaisesRegex(ValueError, "race route runs the other way"):
+            rl.relocate(self.schedule, self.grid, ROADS, self.old, self.new, approach=4, walls=walls)
+
+    def test_where_the_route_takes_a_street_both_ways_the_pass_the_game_finds_decides(self):
+        # The east-west road is covered by an eastbound pass and a westbound one sharing its corners; with
+        # whole-number corners the distances tie and the game keeps the pass it finds first.
+        eastbound = east(0, 1650, 2350, -12, 12)
+        westbound = corridor(1, [(r, l) for l, r in reversed(eastbound.sections)])
+        plan = rl.relocate(self.schedule, self.grid, ROADS, self.old, self.new, walls=tw.Walls([eastbound, westbound]))
+        self.assertGreater(plan.grid.at[0], 0.99)
+        plan = rl.relocate(self.schedule, self.grid, ROADS, self.old, self.new, walls=tw.Walls([westbound, eastbound]))
+        self.assertLess(plan.grid.at[0], -0.99)
+
+    def test_a_level_keeps_away_from_the_end_of_a_track_that_does_not_loop(self):
+        # Sections 100 units long in a line along x; the new junction (x 2000) is in section 30.
+        def line(count):
+            return {n: [quad(100 * n - 1000, -400, 100 * n - 900, 400)] for n in range(count)}
+        plan = rl.relocate(self.schedule, self.grid, ROADS, self.old, self.new, approach=4, sections=line(60))
+        self.assertEqual(plan.grid.section, 28)
+        with self.assertRaisesRegex(ValueError, "end of a track that does not loop"):
+            rl.relocate(self.schedule, self.grid, ROADS, self.old, self.new, approach=4, sections=line(33))
 
     def test_without_the_walls_the_plan_says_they_were_not_checked(self):
         plan = rl.relocate(self.schedule, self.grid, ROADS, self.old, self.new)
@@ -354,6 +394,40 @@ class RoadSpotTests(unittest.TestCase):
         self.assertEqual([plan.schedule.lane_path(lane) for lane in plan.schedule.waves[0].lanes], [9])
         self.assertEqual(plan.dropped, [1])   # no westbound road where its queue would stand
         self.assertIn("Roads whose lanes no road there can take (their lanes were left out): P1.", plan.notes)
+
+    def test_a_queue_standing_still_and_traffic_driving_through_never_share_a_road(self):
+        # A road has one speed at a time: on road 9 the standing queue's 0 would hold the second
+        # wave's westbound traffic too, so that traffic is left out instead of standing there.
+        spot = rl.road_spot(HIGHWAY, (1500.0, 0.0, 995.0))
+        east, west = (WaveLane(0, 0, 100.0, 3, (car(250.0), car(235.0), car(220.0))),
+                      WaveLane(1, 0, 100.0, 1, (car(260.0), car(time=2.0))))
+
+        def moved(stopped_speed):
+            speeds = (LaneSpeed(0, 0, stopped_speed), LaneSpeed(1, 0, 30.0))
+            schedule = schedule_with(TrafficWave(0.0, (east,), speeds), TrafficWave(5.0, (west,)))
+            return rl.relocate(schedule, self.grid, HIGHWAY, self.old, spot, approach=8)
+
+        plan = moved(0.0)
+        self.assertEqual(plan.lane_map[0][0], 9)
+        self.assertEqual(plan.dropped, [1])
+        self.assertEqual([len(wave.lanes) for wave in plan.schedule.waves], [1, 0])
+        self.assertEqual(plan.schedule.waves[0].speeds[0], LaneSpeed(9, 0, 0.0))
+        together = moved(30.0)   # the same speed: both take road 9
+        self.assertEqual((together.lane_map[0][0], together.lane_map[1][0]), (9, 9))
+        self.assertEqual(together.dropped, [])
+
+    def test_a_lane_keeps_the_speed_of_its_own_source_not_of_another_one_on_its_road(self):
+        # Source 12 runs along road 0 too, at 30, and comes first in the list; the queue stands on
+        # source 0's lane of that road at 0, and keeps standing on road 9.
+        spot = rl.road_spot(HIGHWAY, (1500.0, 0.0, 995.0))
+        queue = WaveLane(0, 0, 100.0, 3, (car(250.0), car(235.0), car(220.0)))
+        base = schedule_with(roads=12)
+        schedule = WaveSchedule((TrafficWave(0.0, (queue,), (LaneSpeed(12, 0, 30.0), LaneSpeed(0, 0, 0.0))),),
+                                base.sources + (TrafficSource((0,), (0,)),), base.models)
+        plan = rl.relocate(schedule, self.grid, HIGHWAY, self.old, spot, approach=8)
+        self.assertEqual(plan.schedule.lane_path(plan.schedule.waves[0].lanes[0]), 9)
+        self.assertEqual(plan.schedule.waves[0].speeds[0], LaneSpeed(9, 0, 0.0))
+        self.assertIn(LaneSpeed(12, 0, 30.0), plan.schedule.waves[0].speeds)   # the other source keeps its own
 
     def test_recreated_lanes_the_event_block_has_no_room_for_are_left_out(self):
         # The car's own lane (north, 20 units before the junction) keeps its part on the highway; the

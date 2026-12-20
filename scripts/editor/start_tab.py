@@ -11,20 +11,21 @@ from tkinter import ttk
 from tkinter import messagebox
 
 from editor import theme
+from editor.camera_tools import CAMERA_NAMES, DRAWN, OWN, ROAD, Cameras, CameraTools, crash_centre
 from resources import junctions as jn, relocate as rl
 from resources import start_grid as sg
 from resources import stream_sections as ss
 from resources import track_transfer as tt
 from resources import track_walls as tw
 from resources.crash_events import bgd_path
-from resources.traffic_waves import read_waves, write_waves
+from resources.native_roads import nearest_on_line
+from resources.traffic_waves import read_waves, without_traffic, write_waves
 
-HELP = ("Where the car starts, the bonus pickups and the ramps of this event. Select a row, click "
-        "\"Place on map\" and click a road: pickups float above it, the start and ramps face along "
-        "it (Flip turns them around). Pickups in grey do not appear in a normal Crash. \"Move the whole "
-        "level\" takes the start, pickups, ramps, traffic and the intro and score cameras to another junction "
-        "(green rings: no level there) or to any spot of a road (\"Road spot\", then click the road), on this "
-        "track or, experimentally, on another one, with or without levels of its own.")
+HELP = ("Where the car starts, the bonus pickups and the ramps of this event. Select one, click \"Place on map\" "
+        "and click a road: pickups float above it, the start and ramps face along it (Flip turns them around). "
+        "Pickups in grey do not appear in a normal Crash. Undo all brings the original back.")
+MOVE_HELP = ("Takes the start, pickups, ramps, traffic and cameras to a junction (green ring: no level there; click "
+             "it to choose it) or to any road spot, on this track or, experimentally, on another one.")
 # ASSUMPTION A-0001 (resources/track_transfer.py): the online single-race stage a moved level takes is not used
 # offline. Only the offline single race on such a track was checked, so the editor says so wherever it offers it.
 # ASSUMPTION A-0002 (resources/track_transfer.py): with the patched track lookup the Crash menus load the slot's track.
@@ -40,6 +41,7 @@ KIND_COLOURS = ("#2e86de", "#2a9d8f", "#2a9d8f", "#2a9d8f", "#5d6b7b", "#e9a03b"
 MODE_NAMES = {1: "normal", 2: "A", 4: "B"}
 FAR_START = 100.0   # beyond this the event's traffic is probably far from the car
 PICK_RADIUS = 14    # pixels
+MAP_HINT = "Wheel: zoom · drag: move · click: select an item or a place"
 
 
 def _modes_text(mask):
@@ -73,8 +75,83 @@ class LevelMove:
     place: dict = None
 
 
-class StartTab:
-    """Owns the start grid draft of the open event; the window stores it with the other edits."""
+@dataclass(frozen=True)
+class LevelChoices:
+    """The answer to LevelDialog: what to remove from the level, and how its cameras go."""
+    vehicles: bool = False
+    pickups: bool = False
+    ramps: bool = False
+    cameras: str = ROAD
+
+
+class LevelDialog(tk.Toplevel):
+    """Asks what to keep of a level and, when it moves (``cameras``), how its cameras go there.
+    ``LevelDialog.ask(...)`` waits for the answer: LevelChoices, or None when cancelled."""
+
+    def __init__(self, parent, text, counts, *, cameras=True):
+        super().__init__(parent)
+        self.choices = None
+        self.title("Move the whole level" if cameras else "Clear the level")
+        self.configure(background=theme.PALETTE["surface"])
+        self.resizable(False, False)
+        body = ttk.Frame(self, style="Card.TFrame", padding=18)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=text, style="Card.TLabel", wraplength=860 if cameras else 640, justify="left").pack(
+            anchor="w")
+        ttk.Label(body, text="Vehicles and pickups" if cameras else "What to remove", style="Section.TLabel").pack(
+            anchor="w", pady=(14, 2))
+        if cameras:
+            ttk.Label(body, text="Everything goes with the level. Tick what you would rather remove, to build "
+                                 "this place from zero:", style="CardMuted.TLabel").pack(anchor="w")
+        self.remove = {}
+        for name, more in (("vehicles", " (the waves stay, with no lanes)"), ("pickups", ""), ("ramps", "")):
+            count = counts[name]
+            label = f"Remove its {f'{count} {name}' if count != 1 else name[:-1]}{more}"
+            self.remove[name] = tk.BooleanVar(self, value=False)
+            ttk.Checkbutton(body, text=label if count else f"It has no {name}", variable=self.remove[name],
+                            style="Card.TCheckbutton", state="normal" if count else "disabled",
+                            command=self.changed).pack(anchor="w", pady=(2, 0))
+        self.cameras = tk.StringVar(self, value=ROAD)
+        if cameras:
+            ttk.Label(body, text="Cameras (the intro and the score screen)", style="Section.TLabel").pack(
+                anchor="w", pady=(14, 2))
+            for value, label in ((ROAD, "Automatic: both fly along the car's road, a few units over it"),
+                                 (OWN, "The level's own camera paths, moved and turned with it. They were made for "
+                                       "the old place, so here they can go through buildings or the ground"),
+                                 (DRAWN, "I choose: draw where each camera flies on the map, after the move")):
+                ttk.Radiobutton(body, text=label, value=value, variable=self.cameras,
+                                style="Card.TRadiobutton").pack(anchor="w", pady=(2, 0))
+        buttons = ttk.Frame(body, style="Card.TFrame")
+        buttons.pack(fill="x", pady=(18, 0))
+        self.accept_button = ttk.Button(buttons, text="Move the level" if cameras else "Remove",
+                                        style="Accent.TButton", command=self.accept)
+        self.accept_button.pack(side="right", padx=(8, 0))
+        ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="right")
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.needs_choice = not cameras
+        self.changed()
+
+    def changed(self):
+        ready = not self.needs_choice or any(var.get() for var in self.remove.values())
+        self.accept_button.configure(state="normal" if ready else "disabled")
+
+    def accept(self):
+        self.choices = LevelChoices(**{name: var.get() for name, var in self.remove.items()},
+                                    cameras=self.cameras.get())
+        self.destroy()
+
+    @classmethod
+    def ask(cls, parent, text, counts, *, cameras=True):
+        dialog = cls(parent, text, counts, cameras=cameras)
+        theme.centre(dialog, parent)
+        dialog.grab_set()
+        dialog.accept_button.focus_set()
+        dialog.wait_window()
+        return dialog.choices
+
+
+class StartTab(CameraTools):
+    """Owns the start grid draft of the open event, and its cameras; the window stores it with the other edits."""
 
     def __init__(self, window, tabs):
         self.window = window
@@ -87,6 +164,7 @@ class StartTab:
         self.placing = False
         self.view = None
         self._drag = None
+        self._press = None          # where the button went down, until the mouse moves: a click, not a drag
         self._sources = {}
         self._junctions = {}
         self._junction_cache = {}
@@ -98,7 +176,8 @@ class StartTab:
         self.target_track = None    # the track the map shows to move the level to (None: its own now)
         self.picking_spot = False
         self.moved = None
-        page =ttk.Frame(tabs, style="Card.TFrame", padding=12)
+        self.cleared = None         # the waves from before the vehicles were all removed, or None
+        page = ttk.Frame(tabs, style="Card.TFrame", padding=12)
         page.columnconfigure(0, weight=1)
         page.rowconfigure(1, weight=1)
         tabs.add(page, text="Start and pickups")
@@ -115,7 +194,7 @@ class StartTab:
         left.rowconfigure(0, weight=1)
         self.tree = ttk.Treeview(left, columns=("what", "modes", "where"), show="headings", selectmode="browse",
                                  height=12)
-        for key, label, width in (("what", "Item", 160), ("modes", "Shown in", 88), ("where", "Position", 110)):
+        for key, label, width in (("what", "Item", 160), ("modes", "Shown in", 100), ("where", "Position", 110)):
             self.tree.heading(key, text=label)
             self.tree.column(key, width=width, minwidth=40, stretch=key != "modes")
         self.tree.tag_configure("hidden", foreground=theme.PALETTE["muted"])
@@ -124,83 +203,113 @@ class StartTab:
         scroll.grid(row=0, column=1, sticky="ns")
         self.tree.configure(yscrollcommand=scroll.set)
         self.tree.bind("<<TreeviewSelect>>", lambda _: self.row_selected())
-        kind_row = ttk.Frame(left, style="Card.TFrame")
-        kind_row.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        self._notes = []            # the labels that wrap at the width of the column
+
+        def buttons(row, *items):
+            made = []
+            for label, command, style in items:
+                made.append(ttk.Button(row, text=label, command=command, style=style, width=-5))
+                made[-1].pack(side="left", padx=(0, 6))
+            return made
+
+        def new_row(parent, number, **options):
+            row = ttk.Frame(parent, style="Card.TFrame")
+            row.grid(row=number, column=0, sticky="ew", pady=(6, 0), **options)
+            return row
+
+        self.place_button, *_ = buttons(
+            new_row(left, 1, columnspan=2), ("Place on map", self.toggle_placing, "Accent.TButton"),
+            ("Flip", self.flip, "Small.TButton"), ("Remove", self.remove, "Small.TButton"),
+            ("Undo all", self.reset, "Small.TButton"))
+        self.summary = tk.StringVar()
+        self.note_label(left, textvariable=self.summary).grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        self.warning = self.note_label(left, style="Warning.TLabel")
+        self.warning.grid(row=3, column=0, columnspan=2, sticky="w", pady=(2, 0))
+        # What to do with them, under the list: the pickups and ramps, moving the level, its cameras.
+        self.tools = ttk.Notebook(left)
+        self.tools.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        self.item_page, self.move_page, self.camera_page = (
+            ttk.Frame(self.tools, style="Card.TFrame", padding=8) for _ in range(3))
+        for tool, label in ((self.item_page, "Pickups and ramps"), (self.move_page, "Move level"),
+                            (self.camera_page, "Cameras")):
+            tool.columnconfigure(0, weight=1)
+            self.tools.add(tool, text=label)
+
+        kind_row = new_row(self.item_page, 0)
         ttk.Label(kind_row, text="Pickup", style="Card.TLabel").pack(side="left")
-        self.kind = ttk.Combobox(kind_row, state="readonly", width=15, values=sg.KINDS)
+        self.kind = ttk.Combobox(kind_row, state="readonly", width=13, values=sg.KINDS)
         self.kind.pack(side="left", padx=6)
         self.mode_vars = {}
         for bit, name in MODE_NAMES.items():
             var = tk.BooleanVar(value=bit == sg.NORMAL_MODE)
             self.mode_vars[bit] = var
             ttk.Checkbutton(kind_row, text=name, variable=var, style="Card.TCheckbutton").pack(side="left")
-        ttk.Button(kind_row, text="Apply", style="Small.TButton", command=self.apply_pickup).pack(side="left",
-                                                                                                padx=(6, 0))
-        actions = ttk.Frame(left, style="Card.TFrame")
-        actions.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 0))
-        self.place_button = ttk.Button(actions, text="Place on map", style="Accent.TButton",
-                                       command=self.toggle_placing)
-        self.place_button.pack(side="left")
-        for text, command in (("Flip", self.flip), ("+ Pickup", self.add_pickup), ("+ Ramp", self.add_ramp),
-                              ("Remove", self.remove)):
-            ttk.Button(actions, text=text, style="Small.TButton", command=command).pack(side="left", padx=(6, 0))
-        copy_row = ttk.Frame(left, style="Card.TFrame")
-        copy_row.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        buttons(kind_row, ("Apply", self.apply_pickup, "Small.TButton"))
+        buttons(new_row(self.item_page, 1), ("+ Pickup", self.add_pickup, "Small.TButton"),
+                ("+ Ramp", self.add_ramp, "Small.TButton"),
+                ("Remove all vehicles, pickups…", self.clear_level, "Small.TButton"))
+        copy_row = new_row(self.item_page, 2)
         ttk.Label(copy_row, text="Copy all from", style="Card.TLabel").pack(side="left")
-        self.source = ttk.Combobox(copy_row, state="readonly", width=26)
+        self.source = ttk.Combobox(copy_row, state="readonly", width=24)
         self.source.pack(side="left", padx=6)
-        ttk.Button(copy_row, text="Copy", command=self.copy_from).pack(side="left")
-        ttk.Button(copy_row, text="Undo all", command=self.reset).pack(side="left", padx=(6, 0))
-        track_row = ttk.Frame(left, style="Card.TFrame")
-        track_row.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(8, 0))
-        ttk.Label(track_row, text="Move the whole level · track", style="Card.TLabel").pack(side="left")
-        self.track_choice = ttk.Combobox(track_row, state="readonly", width=36)
-        self.track_choice.pack(side="left", padx=6)
+        buttons(copy_row, ("Copy", self.copy_from, "Small.TButton"))
+
+        self.note_label(self.move_page, text=MOVE_HELP).grid(row=0, column=0, sticky="w")
+        track_row = new_row(self.move_page, 1)
+        ttk.Label(track_row, text="Track", style="Card.TLabel", width=6).pack(side="left")
+        self.track_choice = ttk.Combobox(track_row, state="readonly", width=42)
+        self.track_choice.pack(side="left")
         self.track_choice.bind("<<ComboboxSelected>>", lambda _e: self.track_chosen())
-        move_row = ttk.Frame(left, style="Card.TFrame")
-        move_row.grid(row=7, column=0, columnspan=2, sticky="ew", pady=(4, 0))
-        ttk.Label(move_row, text="to", style="Card.TLabel").pack(side="left")
-        self.junction = ttk.Combobox(move_row, state="readonly", width=34)
-        self.junction.pack(side="left", padx=6)
+        place_row = new_row(self.move_page, 2)
+        ttk.Label(place_row, text="Place", style="Card.TLabel", width=6).pack(side="left")
+        self.junction = ttk.Combobox(place_row, state="readonly", width=42)
+        self.junction.pack(side="left")
         self.junction.bind("<<ComboboxSelected>>", lambda _e: self.junction_chosen())
-        self.spot_button = ttk.Button(move_row, text="Road spot", style="Small.TButton", command=self.toggle_spot)
-        self.spot_button.pack(side="left")
-        ttk.Button(move_row, text="Move level", style="Accent.TButton", command=self.move_level).pack(side="left",
-                                                                                                   padx=(6, 0))
+        _move, self.spot_button = buttons(new_row(self.move_page, 3), ("Move level", self.move_level, "Accent.TButton"),
+                                          ("Road spot", self.toggle_spot, "Small.TButton"))
         self.move_note = tk.StringVar()
-        ttk.Label(left, textvariable=self.move_note, style="CardMuted.TLabel", wraplength=420,
-                  justify="left").grid(row=8, column=0, columnspan=2, sticky="w", pady=(4, 0))
-        self.summary = tk.StringVar()
-        ttk.Label(left, textvariable=self.summary, style="CardMuted.TLabel", wraplength=420,
-                  justify="left").grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
-        self.warning = ttk.Label(left, text="", style="Warning.TLabel", wraplength=420, justify="left")
-        self.warning.grid(row=5, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        self.note_label(self.move_page, textvariable=self.move_note).grid(row=4, column=0, sticky="w", pady=(4, 0))
+
+        self.build_camera_page(self.camera_page, buttons)
+        left.bind("<Configure>", lambda e: [label.configure(wraplength=max(240, e.width - 40))
+                                            for label in self._notes])
         right = ttk.Frame(split, style="Card.TFrame", padding=(8, 0, 0, 0))
         split.add(right, weight=5)
         right.columnconfigure(0, weight=1)
         right.rowconfigure(1, weight=1)
         bar = ttk.Frame(right, style="Card.TFrame")
         bar.grid(row=0, column=0, sticky="ew")
-        self.hint = tk.StringVar(value="Wheel: zoom · drag: move · click an item to select it")
-        ttk.Label(bar, textvariable=self.hint, style="CardMuted.TLabel").pack(side="left")
-        ttk.Button(bar, text="Fit", style="Small.TButton", command=self.fit).pack(side="right")
+        self.hint = tk.StringVar(value=MAP_HINT)
+        ttk.Button(bar, text="Fit", style="Small.TButton", width=-5, command=self.fit).pack(side="right")
+        ttk.Label(bar, textvariable=self.hint, style="CardMuted.TLabel").pack(side="left")   # (last: it is cut first)
         self.canvas = tk.Canvas(right, background=theme.PALETTE["map_bg"], highlightthickness=1,
                                 highlightbackground=theme.PALETTE["border"], height=360)
         self.canvas.grid(row=1, column=0, sticky="nsew", pady=(6, 0))
         self.canvas.bind("<Configure>", lambda _: self.draw())
         self.canvas.bind("<ButtonPress-1>", self.press)
         self.canvas.bind("<B1-Motion>", self.motion)
-        self.canvas.bind("<ButtonRelease-1>", lambda _: setattr(self, "_drag", None))
+        self.canvas.bind("<ButtonRelease-1>", self.release)
+        self.canvas.bind("<ButtonPress-3>", lambda _e: self.undo_camera_point())
         self.canvas.bind("<MouseWheel>", self.zoom)
+
+    def note_label(self, parent, style="CardMuted.TLabel", **options):
+        """A label whose text wraps at the width of the left column."""
+        label = ttk.Label(parent, style=style, wraplength=400, justify="left", **options)
+        self._notes.append(label)
+        return label
 
     # --- data -------------------------------------------------------------------
 
-    def load(self, event, track, initial, grid=None, copied_from=None, moved=None):
-        """Show ``event``; ``initial`` is its grid on disk, ``grid``/``copied_from``/``moved`` the draft."""
+    def load(self, event, track, initial, grid=None, copied_from=None, moved=None, cameras=None, cleared=None):
+        """Show ``event``; ``initial`` is its grid on disk, the rest the draft (what ``draft`` gives)."""
         self.event, self.track, self.initial = event, track, initial
         self.grid = grid if grid is not None else initial
         self.copied_from = copied_from
         self.moved = moved
+        self.cameras = cameras
+        self.cleared = cleared
+        self._stop_drawing()
+        self.show_cameras.set(moved is not None or cameras is not None)
         self.selected = ("start",) if self.grid is not None else None
         self.placing = False
         self.view = None
@@ -262,8 +371,11 @@ class StartTab:
         self.draw()
 
     def junction_chosen(self):
+        place = self._junctions.get(self.junction.get())
         if self.target_track is not None:
             self.view = None   # the map of another track follows the chosen place
+        elif place is not None and not self._in_view(place["centre"]):
+            self.view = self._around([*self._points(), place["centre"]])   # the level and the chosen place
         self.move_note.set(self.entry_note())
         self.draw()
 
@@ -417,7 +529,7 @@ class StartTab:
         self.load(None, None, None)
 
     def draft(self):
-        return self.grid, self.copied_from, self.moved
+        return self.grid, self.copied_from, self.moved, self.cameras, self.cleared
 
     @property
     def moved_to(self):
@@ -446,6 +558,7 @@ class StartTab:
             self.summary.set("Open an event to see its start, pickups and ramps." if self.event is None else
                              "This event's start grid is not in the researched layout.")
             self.warning.configure(text="")
+            self.refresh_cameras()
             self.draw()
             return
         tree.insert("", "end", iid="start", values=("Start (player's car)", "all", self._where(grid.position)))
@@ -456,24 +569,26 @@ class StartTab:
         for index, ramp in enumerate(grid.ramps):
             tree.insert("", "end", iid=f"ramp:{index}",
                         values=(f"Ramp (variant {ramp.variant})", "all", self._where(ramp.position)))
+        for iid, values in self.camera_rows():
+            tree.insert("", "end", iid=iid, values=values)
         iid = self._iid(self.selected)
         if iid and tree.exists(iid):
             tree.selection_set(iid)
             tree.see(iid)
+        self._show_item_fields()
+        self.refresh_cameras()
         normal = len(grid.in_mode(sg.NORMAL_MODE))
-        self.summary.set(f"{normal} pickups in a normal Crash ({len(grid.pickups)} in all modes, "
-                         f"{sg.MAX_PICKUPS_PER_MODE} at most per mode) · {len(grid.ramps)} ramps "
-                         f"({sg.MAX_RAMPS} at most)" + (" · start grid copied from level "
-                                                       f"{self.window.numbers.get(self.copied_from, '?')}"
-                                                       if self.copied_from else ""))
+        self.summary.set(f"{normal} pickups in a normal Crash ({len(grid.pickups)} in all modes) · "
+                         f"{len(grid.ramps)} ramp{'' if len(grid.ramps) == 1 else 's'}" +
+                         (f" · start grid copied from level {self.window.numbers.get(self.copied_from, '?')}"
+                          if self.copied_from else ""))
         moved = math.dist(grid.position, self.initial.position) if self.initial is not None else 0.0
         if self.moved_to and self.moved.track:
-            text = (f"⚠ The whole level was moved to {self.moved_to} on {self.window.track_label(self.moved.track)}, "
-                    f"with its traffic and its intro and score cameras. {OTHER_TRACK} Play it to check.")
+            text = (f"⚠ The whole level was moved to {self.moved_to} on {self.window.track_label(self.moved.track)}: "
+                    "experimental, NOT VALIDATED (it takes the place of that track's online single-race stage). "
+                    "Play it to check.")
         elif self.moved_to:
-            text = (f"⚠ The whole level was moved to {self.moved_to}, with its traffic and its intro and score "
-                    "cameras. The event's other tables stay at its old place (their purpose is unknown), so play "
-                    "it to check.")
+            text = f"⚠ The whole level was moved to {self.moved_to}, with its traffic. Play it to check."
         elif moved > FAR_START:
             text = (f"⚠ The start is {moved:.0f} units from this event's own start. The car and the pickups go "
                     "there, but the traffic waves stay where they are: give the lanes near the new start some "
@@ -481,6 +596,7 @@ class StartTab:
         else:
             text = ""
         self.warning.configure(text=text)
+        (self.warning.grid if text else self.warning.grid_remove)()
         self.draw()
 
     @staticmethod
@@ -499,12 +615,21 @@ class StartTab:
             return
         kind, _, index = rows[0].partition(":")
         self.selected = (kind,) if kind == "start" else (kind, int(index))
-        if kind == "pickup" and self.grid is not None:
-            pickup = self.grid.pickups[int(index)]
+        self._show_item_fields()
+        self.draw()
+
+    def _show_item_fields(self):
+        """The fields of the selected pickup or camera point, in the page that has them."""
+        self.show_point_fields()
+        kind, index = (self.selected or ("start",))[0], (self.selected or ("start",))[-1]
+        if kind in CAMERA_NAMES:
+            self.tools.select(self.camera_page)
+        elif kind == "pickup" and self.grid is not None and index < len(self.grid.pickups):
+            self.tools.select(self.item_page)
+            pickup = self.grid.pickups[index]
             self.kind.set(sg.KINDS[pickup.kind])
             for bit, var in self.mode_vars.items():
                 var.set(bool(pickup.modes & bit))
-        self.draw()
 
     # --- edits --------------------------------------------------------------------
 
@@ -532,9 +657,11 @@ class StartTab:
             self.track_choice.set(next(iter(self._targets), ""))
             self.track_chosen()
         self._stop_picking()
+        self._stop_drawing()
         self.placing = not self.placing
-        self.hint.set("Click a road to place the selected item (click Place on map again to cancel)"
-                      if self.placing else "Wheel: zoom · drag: move · click an item to select it")
+        where = "the map" if self.selected[0] in CAMERA_NAMES else "a road"
+        self.hint.set(f"Click {where} to place the selected item (click Place on map again to cancel)"
+                      if self.placing else MAP_HINT)
         self.canvas.configure(cursor="crosshair" if self.placing else "")
 
     def place_at(self, point, direction):
@@ -557,14 +684,22 @@ class StartTab:
                 direction = tuple(-v for v in direction)
             ramps[selected[1]] = sg.place_ramp(old, point, direction)
             new, what = replace(grid, ramps=tuple(ramps)), f"Ramp {selected[1] + 1}"
-        self.placing = False
-        self.canvas.configure(cursor="")
-        self.hint.set("Wheel: zoom · drag: move · click an item to select it")
+        self._stop_placing()
         return self._set(new, f"{what} moved to {self._where(point)}.")
+
+    def _stop_placing(self):
+        if self.placing:
+            self.placing = False
+            self._map_idle()
+
+    def _map_idle(self):
+        """The map back to its usual clicks."""
+        self.canvas.configure(cursor="")
+        self.hint.set(MAP_HINT)
 
     def flip(self):
         grid, selected = self.grid, self.selected
-        if grid is None or not selected or selected[0] == "pickup":
+        if grid is None or not selected or selected[0] not in ("start", "ramp"):
             self.window.status.set("Select the start or a ramp to turn it around.")
             return
         if selected[0] == "start":
@@ -607,7 +742,10 @@ class StartTab:
     def remove(self):
         grid, selected = self.grid, self.selected
         if grid is None or not selected or selected[0] == "start":
-            self.window.status.set("Select a pickup or a ramp to remove (the start cannot be removed).")
+            self.window.status.set("Select a pickup, a ramp or a camera point to remove (the start cannot be removed).")
+            return
+        if selected[0] in CAMERA_NAMES:
+            self.remove_camera_point()
             return
         if selected[0] == "pickup":
             items = list(grid.pickups)
@@ -644,10 +782,7 @@ class StartTab:
         its track nearest its pickups (or its start)."""
         if self.moved is not None and self.moved.place is not None:
             return self.moved.place
-        grid = self.grid
-        points = [p.position for p in grid.in_mode(sg.NORMAL_MODE)] or [p.position for p in grid.pickups] or [
-            grid.position]
-        centre = tuple(sum(p[i] for p in points) / len(points) for i in range(3))
+        centre = crash_centre(self.grid, None, self.initial)
         if self.target_track is None:
             junctions = list(self._junctions.values())
         else:
@@ -698,15 +833,15 @@ class StartTab:
         after = sum(len(l.vehicles) for w in plan.schedule.waves for l in w.lanes)
         where = target["label"] if new_track is None else f"{target['label']} on {window.track_label(new_track)}"
         summary = (f"Move the level from {old['label']} to {where}?\n\n" + "\n".join(plan.notes) +
-                   f"\n{after} of {before} vehicles are kept.\n\nThe intro camera "
-                   "and the camera of the score screen get new paths along the car's road: the intro flies from "
-                   "behind the car to the junction, the score camera runs along the road through it, both a few "
-                   "units over the road. " +
+                   (f"\n{after} of {before} vehicles are kept.\n\n" if before else "\nThe level has no vehicles.\n\n") +
                    (OTHER_TRACK + " Play it." if new_track else
                     "The other tables of the event stay where they were (their purpose is unknown), so this is "
                     "experimental: play it."))
-        if not messagebox.askyesno("Move the whole level", summary, parent=self.page):
+        choices = LevelDialog.ask(self.page, summary, {"vehicles": after, "pickups": len(plan.grid.pickups),
+                                                       "ramps": len(plan.grid.ramps)})
+        if choices is None:
             return
+        plan, removed = self._cleared(plan, choices)
         previous = self.grid
         schedule_before = window.schedule
         last = self.moved
@@ -719,8 +854,10 @@ class StartTab:
                 return
             self.event, self.track = window.event, window.track_bytes
         self.grid = plan.grid  # first, so the waves map draws the new start
-        if not window.commit_schedule(plan.schedule, "w0", f"Level moved to {where}: {after} of "
-                                                           f"{before} vehicles kept. Build an ISO copy to play it."):
+        done = (f"Level moved to {where}" + (f", without its {removed}. " if removed else ": ") +
+                ("Give it traffic in Traffic waves." if choices.vehicles or not after else
+                 f"{after} of {before} vehicles kept. Build an ISO copy to play it."))
+        if not window.commit_schedule(plan.schedule, "w0", done):
             if new_track is not None:
                 window.show_level_on(last.track if last else None)
                 self.event, self.track = window.event, window.track_bytes
@@ -729,20 +866,72 @@ class StartTab:
         self.view = None
         # Each move starts from where the last one left the level; the cameras follow the road of the last one.
         self.moved = LevelMove(target["label"], (*(last.movers if last else ()), plan.mover),
-                               last.waves_before if last else schedule_before, plan.rail,
+                               last.waves_before if last else self.cleared or schedule_before, plan.rail,
                                new_track or (last.track if last else None), target)
+        # A path drawn for the old place means nothing here: the cameras are chosen again with each move.
+        self.cameras = None if choices.cameras == ROAD else Cameras(choices.cameras)
+        self.cleared = None
+        self.selected = ("start",)
         if new_track is not None:
             self.copied_from = None   # the level keeps its own start grid there
-            self.load(self.event, self.track, self.initial, self.grid, None, self.moved)
+            self.load(self.event, self.track, self.initial, self.grid, None, self.moved, self.cameras)
+        else:
+            self._stop_drawing()
+            self.show_cameras.set(True)
+            self.refresh()
+        if choices.cameras == DRAWN:
+            self.toggle_drawing("intro")
+
+    @staticmethod
+    def _cleared(plan, choices):
+        """(``plan`` without what ``choices`` removes, what that was as text)."""
+        schedule, grid = plan.schedule, plan.grid
+        if choices.vehicles:
+            schedule = without_traffic(schedule)
+        if choices.pickups:
+            grid = replace(grid, pickups=())
+        if choices.ramps:
+            grid = replace(grid, ramps=())
+        names = [name for name in ("vehicles", "pickups", "ramps") if getattr(choices, name)]
+        text = " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+        return replace(plan, schedule=schedule, grid=grid), text
+
+    def clear_level(self):
+        """Remove every vehicle, pickup or ramp of the level at once, to build it from zero."""
+        window = self.window
+        if self.grid is None:
+            window.status.set("Open an event first.")
             return
-        self.refresh()
+        schedule = window.schedule
+        counts = {"vehicles": sum(len(l.vehicles) for w in schedule.waves for l in w.lanes) if schedule else 0,
+                  "pickups": len(self.grid.pickups), "ramps": len(self.grid.ramps)}
+        choices = LevelDialog.ask(self.page, "Build this level from zero? The car's start, the times of the waves and "
+                                             "the loaded models stay. Undo all brings everything back.",
+                                  counts, cameras=False)
+        if choices is None:
+            return
+        plan, removed = self._cleared(rl.Plan(schedule, self.grid, {}, [], []), choices)
+        if choices.vehicles:
+            if not window.commit_schedule(plan.schedule, "w0", "Vehicles removed."):
+                return
+            if self.moved is None and self.cleared is None:   # (a moved level has the waves from before its move)
+                self.cleared = schedule
+        self.selected = ("start",)
+        self._set(plan.grid, f"Removed: {removed}." + (" Give the level traffic in Traffic waves." if choices.vehicles
+                                                       else ""))
 
     def reset(self):
         if self.initial is None:
             return
         self.copied_from = None
+        self.cameras = None
+        self._stop_drawing()
+        self.selected = ("start",)
         self.view = None
         moved, self.moved = self.moved, None
+        cleared, self.cleared = self.cleared, None
+        if moved is None and cleared is not None:
+            self.window.commit_schedule(cleared, "w0", "The vehicles are back.")
         if moved is not None:
             if moved.track:   # back to its own track first: its waves are checked in its own block there
                 self.window.show_level_on(None)
@@ -766,11 +955,27 @@ class StartTab:
                 x, y, z = chosen["centre"]
                 return [(x - 250.0, y, z - 250.0), (x + 250.0, y, z + 250.0)]
             return [p for path in self._map_roads().get("paths", []) for p in path["center"][::8]]
-        return [grid.position] + [p.position for p in grid.pickups] + [r.position for r in grid.ramps]
+        return ([grid.position] + [p.position for p in grid.pickups] + [r.position for r in grid.ramps]
+                + [p.position for which in CAMERA_NAMES for p in self.camera_points(which)])
 
     def fit(self):
         self.view = None
         self.draw()
+
+    @staticmethod
+    def _around(points):
+        """The map's view (centre x, centre z, span) that shows ``points``."""
+        xs, zs = [p[0] for p in points], [p[2] for p in points]
+        span = max(max(xs) - min(xs), max(zs) - min(zs), 160.0) * 1.25
+        return (min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2, span
+
+    def _in_view(self, point, margin=20):
+        frame = self._frame()
+        if frame is None:
+            return True
+        x, y = frame[0](point)
+        return (margin <= x <= self.canvas.winfo_width() - margin
+                and margin <= y <= self.canvas.winfo_height() - margin)
 
     def _frame(self):
         c = self.canvas
@@ -779,9 +984,7 @@ class StartTab:
         if min(width, height) < 24 or not points:
             return None
         if self.view is None:
-            xs, zs = [p[0] for p in points], [p[2] for p in points]
-            span = max(max(xs) - min(xs), max(zs) - min(zs), 160.0) * 1.25
-            self.view = ((min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2, span)
+            self.view = self._around(points)
         cx, cz, span = self.view
         scale = min(width - 20, height - 20) / span
 
@@ -789,6 +992,15 @@ class StartTab:
             return width / 2 + (p[0] - cx) * scale, height / 2 - (p[2] - cz) * scale
 
         return project, scale
+
+    def map_point(self, px, py):
+        """The world (x, z) under a point of the map."""
+        frame = self._frame()
+        if frame is None:
+            return None
+        (cx, cz, _span), scale = self.view, frame[1]
+        return (cx + (px - self.canvas.winfo_width() / 2) / scale,
+                cz - (py - self.canvas.winfo_height() / 2) / scale)
 
     def draw(self):
         c = self.canvas
@@ -817,17 +1029,24 @@ class StartTab:
         legend = ("rings: junctions, diamonds: road spots (green: no level there)" + (
             "   red arrow: start   circles: pickups (grey: not in a normal Crash)   triangles: ramps"
             if self.target_track is None else ""))
-        c.create_text(8, 8, anchor="nw", fill=theme.PALETTE["muted"], font=(theme.FAMILY, 8), text=legend)
+        if self.show_cameras.get() and self.target_track is None:
+            legend += "\npurple: intro camera, teal: score camera (numbered squares: the points you drew)"
+        wrap = max(200, c.winfo_width() - 16)
+        legend = c.create_text(8, 8, anchor="nw", fill=theme.PALETTE["muted"], font=(theme.FAMILY, 8), text=legend,
+                               width=wrap)
         marker = min(80, c.winfo_width() / 4)
         c.create_line(10, c.winfo_height() - 12, 10 + marker, c.winfo_height() - 12, fill=theme.PALETTE["muted"])
         c.create_text(10, c.winfo_height() - 16, anchor="sw", fill=theme.PALETTE["muted"], font=(theme.FAMILY, 8),
                       text=f"{marker / scale:.0f} units")
         if self.target_track is not None:
             # Another track: its roads and places only (the level's items are on the map of its own track).
-            c.create_text(8, 22, anchor="nw", fill=theme.PALETTE["warn"], font=(theme.FAMILY, 9, "bold"),
+            c.create_text(8, c.bbox(legend)[3] + 2, anchor="nw", width=wrap, fill=theme.PALETTE["warn"],
+                          font=(theme.FAMILY, 9, "bold"),
                           text=f"{self.window.track_label(self.target_track)}: choose a junction or a road spot, "
                                "then Move level")
             return
+        if self.show_cameras.get():
+            self.draw_cameras(project)
         selected = self._iid(self.selected)
         for index, ramp in enumerate(grid.ramps):
             x, y = project(ramp.position)
@@ -872,21 +1091,16 @@ class StartTab:
         frame = self._frame()
         if frame is None:
             return None
-        project, scale = frame
+        project, _scale = frame
         best = None
         for path in self._map_roads().get("paths", []):
-            points = path["center"]
-            for a, b in zip(points, points[1:]):
-                (ax, ay), (bx, by) = project(a), project(b)
-                dx, dy = bx - ax, by - ay
-                length2 = dx * dx + dy * dy
-                t = 0.0 if length2 == 0 else max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / length2))
-                distance = math.hypot(ax + t * dx - x, ay + t * dy - y)
-                if best is None or distance < best[0]:
-                    best = (distance, a, b, t)
+            hit = nearest_on_line([project(p) for p in path["center"]], x, y)
+            if hit is not None and (best is None or hit[0] < best[0]):
+                best = (*hit, path["center"])
         if best is None or best[0] > 25:
             return None
-        _, a, b, t = best
+        _gap, index, t, points = best
+        a, b = points[index], points[index + 1]
         point = tuple(a[k] + (b[k] - a[k]) * t for k in range(3))
         direction = tuple(b[k] - a[k] for k in range(3))
         if math.sqrt(sum(v * v for v in direction)) < 1e-6:
@@ -900,7 +1114,8 @@ class StartTab:
         if self.picking_spot:
             self._stop_picking()
             return
-        self.placing = False
+        self._stop_placing()
+        self._stop_drawing()
         self.picking_spot = True
         self.hint.set("Click a road: the level can move to that spot (click Road spot again to cancel)")
         self.canvas.configure(cursor="crosshair")
@@ -908,8 +1123,7 @@ class StartTab:
     def _stop_picking(self):
         if self.picking_spot:
             self.picking_spot = False
-            self.hint.set("Wheel: zoom · drag: move · click an item to select it")
-            self.canvas.configure(cursor="")
+            self._map_idle()
 
     def add_spot(self, point):
         """Add the road spot nearest ``point`` to the places of the shown track and choose it."""
@@ -936,7 +1150,15 @@ class StartTab:
                 return
             self.add_spot(found[0])
             return
+        self._press = self._drag = (event.x, event.y)   # a click (release) unless the mouse moves (motion)
+        if self.drawing is not None:
+            return
+        if self.placing and self.selected and self.selected[0] in CAMERA_NAMES:
+            self._press = self._drag = None
+            self.move_camera_point(event.x, event.y)
+            return
         if self.placing:
+            self._press = self._drag = None
             found = self.road_point(event.x, event.y)
             if found is None:
                 self.window.status.set("Click closer to a road.")
@@ -949,13 +1171,43 @@ class StartTab:
             tags = [t for t in self.canvas.gettags(item) if t != "item" and t != "current"]
             if tags and (tags[0] == "start" or ":" in tags[0]):
                 kind, _, index = tags[0].partition(":")
+                self._press = self._drag = None
                 self.selected = (kind,) if kind == "start" else (kind, int(index))
                 self.refresh()
                 return
-        self._drag = (event.x, event.y)
+
+    def release(self, event):
+        press, self._press, self._drag = self._press, None, None
+        if press is None:
+            return
+        if self.drawing is not None:
+            self.add_camera_point(event.x, event.y)
+        else:
+            self.pick_place(event.x, event.y)
+
+    def pick_place(self, px, py):
+        """Choose the junction or road spot whose ring is under a click, as the list does."""
+        frame = self._frame()
+        if frame is None:
+            return False
+        near = []
+        for label, place in self._junctions.items():
+            x, y = frame[0](place["centre"])
+            near.append((math.hypot(x - px, y - py), label))
+        if not near or min(near)[0] > PICK_RADIUS:
+            return False
+        label = min(near)[1]
+        self.tools.select(self.move_page)
+        self.junction.set(label)
+        self.move_note.set(self.entry_note())   # (the map stays where it is, unlike a choice in the list)
+        self.draw()
+        self.window.status.set(f"{self._junctions[label]['label']} chosen: Move level takes the level there.")
+        return True
 
     def motion(self, event):
-        if self._drag is None or self.view is None:
+        if self._press is not None and math.dist(self._press, (event.x, event.y)) > 3:
+            self._press = None
+        if self._drag is None or self._press is not None or self.view is None:
             return
         frame = self._frame()
         if frame is None:

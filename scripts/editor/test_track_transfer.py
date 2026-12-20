@@ -574,6 +574,20 @@ class TransferExportTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<3f", changes[stage][1], self.event.stage_offset + THRESHOLDS_OFFSET),
                          (300000, 180000, 70000))
 
+    def test_a_moved_level_with_big_goals_gets_both_patches_of_the_executable(self):
+        import hashlib
+        from unittest import mock
+        from editor import test_goal_text as goals
+        from resources import goal_text as gt
+        from resources.native_edit import prepare_changes
+        exe = goals.fake_executable()
+        (self.root / tt.EXECUTABLE).write_bytes(exe)
+        with mock.patch.object(tt, "TRACK_LOOKUP_SHA256", hashlib.sha256(goals.LOOKUP_ORIGINAL).hexdigest()):
+            changes = prepare_changes(
+                self.root, self.event, read_groups(self.level, levels.EVENT), (1_400_000, 180000, 70000),
+                transfer=("US_P1_V1", (self.plan.mover,)), waves=self.plan.schedule, big_goals=True)
+            self.assertEqual(changes[tt.EXECUTABLE], (exe, gt.patch_goal_text(tt.patch_track_lookup(exe))))
+
     def test_what_a_move_to_another_track_refuses(self):
         from resources.native_edit import prepare_many
         lane = self.plan.schedule.waves[0].lanes[0]

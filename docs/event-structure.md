@@ -187,6 +187,60 @@ jump no original level makes.) When a junction is chosen, the Start and pickups 
 names the road the car will take, or says why no road can be used. With the rule, the
 three levels of `New places test 4` played at their new junctions.
 
+#### The race route at the start
+
+The section rule was not enough everywhere. In the play test of the mega test ISO, level 4
+moved to Tropical Drive Eastbound (AS_M1_V1) had the barrier in front of the car although
+its drive ran towards higher sections, and level 6 on the same street of Tropical Drive
+Westbound did not. The race takes that street twice, once each way: two corridors of the
+track's corridor table ([the game's walls](#the-games-walls)) share the same corners in
+opposite order.
+
+When a car has no stretch of a corridor yet, the game's tracking (`FUN_0014ca20`) calls
+`FUN_00148a80` with the car's position: the car takes the stretch whose four corners'
+centre is nearest, and the way its corridor runs. In all 100 original levels that stretch
+runs the way the car faces. Every moved start a play test showed with the barrier in front
+(levels 2, 4 and 26 of `New places test 2`, level 4 of the mega test) had it running the
+other way, and every start that played well had it running the car's way. So the barrier
+goes behind the car as the route runs (the code that draws it is still not found, U-0009).
+
+On the shared street both passes are at the same distance, and the game's arithmetic
+decides. `FUN_00148a80` works in single precision on the vector unit: the centre is
+(((v0 + v1) + v2) + v3) × 0.25 with the corners in the order of the stretch's record, the
+distance (dx² + dy²) + dz², every step rounded toward zero (the PS2's rounding and PCSX2's
+default VU rounding mode), and only a strictly smaller distance replaces the best one, so
+the corridor listed first keeps a tie. Summed in opposite order, the two centres come out
+equal or one rounding step apart. That arithmetic gives the pass the play tests showed at
+all three starts played on that street: level 4 (equal centres; the corridor listed first
+runs against the car, and the barrier stood in front), level 6 (equal centres in this
+rounding; the corridor listed first runs with the car) and Crash Fu moved there in the
+merged ISO (centres one step apart; the nearer one runs with the car). Rounding to nearest
+would have put the barrier in front of level 6's car, double precision in front of Crash
+Fu's.
+
+`track_walls.Walls.route_way` repeats that computation, and `relocate` only uses roads
+from whose start the route runs the car's way, at the start and at points up to half a
+unit around it (`ROUTE_JITTER`), so a start that rests on a rounding step is not used.
+Turning the car around, as the user did on Tropical Drive, works for the same reason: the
+barrier then stands behind it. At level 4's junction the editor now brings the car in on
+P23 instead of P22.
+
+#### The end of a track that does not loop
+
+Level 14 moved to Mountain Parkway Westbound (US_P2_V2) started in section 89 of 92, and
+the ground stopped holding the car after a short drive. The streamer (`FUN_00302d20`)
+loads two windows around the player's section, from 4 sections behind to 4 ahead and from
+8 behind to 8 ahead, counting modulo the number of sections, and `FUN_00302160` only moves
+them forward. On a point-to-point track (the eight P tracks: Mountain Parkway's last
+section lies 9,195 units from its first) the windows of a start near the end take in the
+far start of the track instead of what lies ahead. That fits ground that stops holding the
+car, but it is not validated: the race gates the moved level keeps from its own track
+(resource 0 `+0x1E0`) are the other explanation not ruled out. No original Crash level is
+on such a track, and every other level of the mega test started at least 21 sections from
+the end. `stream_sections.loops` tells a loop (the last section next to the first: all 28
+C and M tracks) from a point-to-point track, and on the latter `relocate` keeps the drive
+and the pickups `END_MARGIN` sections (8, ASSUMPTION A-0004) away from the end.
+
 `resources/start_grid.py` reads and writes the start, the pickups and the ramps, places
 them on a road and copies a whole resource 0 from another event of the same track; the
 **Start and pickups** tab of the editor uses it.
@@ -218,7 +272,7 @@ from any level).
 Results on the disc: Twister (level 4) to US_C1_V1 J1 kept 28 of its 28 vehicles,
 Danger Zone (level 26) to J2 kept 44 of 44, Cross Traffic (level 2) to the top avenue
 of US_C2_V1 (J8, a junction with a short side road) kept 19 of 45. The editor does this
-with **Move the whole level to** in the Start and pickups tab, which also moves the
+with the **Move level** page of the Start and pickups tab, which also moves the
 level's intro and score cameras ([event cameras](event-cameras.md#camera-paths-introkfs-and-afterkfs)).
 
 The first test ISO (`New places test - levels 2, 4 and 26.iso`) kept each start's old
@@ -265,6 +319,19 @@ of every level lists a speed for every road of its track (29 to 311 entries), an
 list with other roads needs new space, which 12 levels do not have. Kept in place, the list gives each road the
 speed of the road whose lane moved onto it, and the other roads keep theirs. Only then
 are recreated lanes left out, the least busy first.
+
+A lane's speed belongs to its traffic source and slot, not to its road: one road can
+carry several sources at different speeds, and in 58 of the 626 roads with lanes in the
+100 levels (32 levels) the speed in force for the road is not the one of the source its
+lanes use. A moved lane now takes the speed of its own source and slot. Lanes recreated
+on one road share that road's source, which has one speed at a time, so a lane that
+stands still (speed 0) and one that drives never share a road. In the mega test, level
+15's standing queue of the first wave had been recreated on the road that the second
+wave's moving traffic took, and none of its vehicles moved (the user's play test); levels
+11 and 16 had standing queues driving off. Redone with the editor, the mega test's moves
+give every lane its own speed (level 15 keeps 21 of its 52 vehicles where it kept 27).
+That is 17 of the 18 levels: the editor now refuses level 14's old place, too near the
+[end of its track](#the-end-of-a-track-that-does-not-loop).
 
 The game's levels never have a standing vehicle within 12 units of the car's start in a
 wave that starts with the event (none of 1,357), so a move leaves out any vehicle that
@@ -431,8 +498,8 @@ was read as Trailer Trash on US_P1_V1 and Marina Mayhem on US_M1_V1 reaching the
 That run identified the tracks only by their scenery; by the code above it loaded the
 levels' own tracks, so it says nothing about the transfer.
 
-The editor offers this as an experiment: in the Start and pickups tab, **Move the whole
-level · track** lists the 33 tracks whose online race stage `track_transfer.find_host`
+The editor offers this as an experiment: in the Start and pickups tab, the **Track** list
+of **Move level** has the 33 tracks whose online race stage `track_transfer.find_host`
 accepts, with their names from the executable's track table at `0x3CC560`/`0x3CC680`: first
 the 15 without Crash events, then the 18 with Crash events, each with how many levels it has.
 On those the track's own levels stay as they are and the moved level takes the online race

@@ -35,11 +35,15 @@ fly in the void or under the ground: the game's paths sit over the roads of thei
 (96-97 % of the points), a moved one mostly does not (38-43 %). So "Move the whole level"
 lays both paths along the car's road at the new place instead (follow_rail), at the heights
 of the game's own paths over the road.
+
+Either camera can also take a path drawn in the editor (draw_path): a few points, each with
+what the camera looks at there. NOT VALIDATED: no drawn path was played yet.
 """
 from __future__ import annotations
 
 import bisect
 import collections
+from dataclasses import dataclass
 import math
 from pathlib import Path
 import struct
@@ -62,6 +66,26 @@ LOWEST = 1.5                  # but at least this high over its own road
 MAX_SPEED = 45.0              # a road intro flies at most this fast (units a second): from a far start it begins nearer
 SMOOTH = 0x80000020           # flags of a keyframe the camera leaves by moving on to the next one
 RAIL_STEP_MARGIN = 5.0        # a bridge this close to the stretch around a keyframe lowers it too
+LOOKS = ("ahead", "crash", "car")   # what a drawn intro looks at: ahead along its path, the crash area, the player's car
+SHORTEST_DRAWN = 10.0         # a drawn path is at least this long
+FASTEST_ORIGINAL = 61.0       # units a second: the fastest of the game's own intros, on average
+
+
+@dataclass(frozen=True)
+class CameraPoint:
+    """A point of a drawn camera path: where the camera passes and what it looks at there (LOOKS)."""
+    position: tuple[float, float, float]
+    look: str = "ahead"
+
+
+@dataclass(frozen=True)
+class DrawnCameras:
+    """The drawn paths of a level's cameras (an empty one leaves that camera as it is), with the
+    centre of the crash area and the player's car, which an intro point can look at."""
+    intro: tuple[CameraPoint, ...] = ()
+    score: tuple[CameraPoint, ...] = ()
+    crash: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    car: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
 
 def unpack_rotation(word: int) -> tuple[float, float, float, float]:
@@ -203,6 +227,13 @@ def points(kfs: bytes, key: int) -> list[tuple[float, float, float]]:
     return [struct.unpack_from("<3f", kfs, start + FRAME * frame + 4) for frame in range(frames)]
 
 
+def duration(kfs: bytes, key: int) -> float:
+    """The seconds between the first and the last keyframe of the path of ``key``."""
+    start, frames = _frames(kfs, key)
+    first, last = (struct.unpack_from("<f", kfs, start + FRAME * frame)[0] for frame in (0, frames - 1))
+    return last - first
+
+
 def move_camera(kfs: bytes, key: int, mover) -> bytes:
     """A camera file (INTRO.KFS by event key, AFTER.KFS by ``after_key``) with the keyframes
     of ``key`` moved like the level (``mover`` from resources/relocate.py): each point moves
@@ -304,6 +335,108 @@ def follow_rail(kfs: bytes, key: int, rail, intro: bool) -> bytes:
             look = [b - a for a, b in zip(_rail_point(points, along, distance - 1.0), _rail_point(points, along, distance))]
         struct.pack_into("<3fI", data, at + 4, *camera, look_rotation(look))
     return bytes(data)
+
+
+def _spread(points, frames: int) -> list[tuple[int, float]]:
+    """``frames`` places along the line through ``points``, as (stretch, share of it): one at every
+    point, and the ones left over where the line has the longest way without one."""
+    lengths = [math.dist(a, b) for a, b in zip(points, points[1:])]
+    parts = [1] * len(lengths)
+    for _ in range(frames - len(points)):
+        longest = max(range(len(lengths)), key=lambda k: lengths[k] / parts[k])
+        parts[longest] += 1
+    places = [(k, n / count) for k, count in enumerate(parts) for n in range(count)]
+    return places + [(len(lengths) - 1, 1.0)]
+
+
+def check_drawn(points, frames: int) -> None:
+    """Raise ValueError when ``points`` (CameraPoint) cannot make a path of ``frames`` keyframes."""
+    if not 2 <= len(points) <= frames:
+        raise ValueError(f"Draw between 2 and {frames} camera points: this level's path has {frames} keyframes.")
+    for point in points:
+        if len(point.position) != 3 or not all(math.isfinite(v) for v in point.position):
+            raise ValueError("A camera point must be three finite numbers.")
+        if point.look not in LOOKS:
+            raise ValueError(f"A camera point looks {', '.join(LOOKS[:-1])} or {LOOKS[-1]}.")
+    if any(math.dist(a.position, b.position) < 0.5 for a, b in zip(points, points[1:])):
+        raise ValueError("Two camera points in a row are at the same place.")
+    if sum(math.dist(a.position, b.position) for a, b in zip(points, points[1:])) < SHORTEST_DRAWN:
+        raise ValueError(f"The camera path is too short (at least {SHORTEST_DRAWN:.0f} units).")
+
+
+def draw_path(kfs: bytes, key: int, drawn, intro: bool, crash, car) -> bytes:
+    """A camera file with the path of ``key`` laid through ``drawn`` (CameraPoint, in the order the
+    camera flies), keeping its number of keyframes: one at every drawn point, the others between them.
+
+    The intro flies at an even speed from its first time to its last, so the times between them
+    change. Each keyframe looks where its point says: LOOK_AHEAD units further along the path, at
+    ``crash`` (the centre of the crash area) or at ``car`` (the player's car), without roll; between two
+    points the look turns from one to the other, the shorter way round. Flags and field of view are
+    follow_rail's. The score camera gets only the points: the game looks along them itself.
+    NOT VALIDATED in the game."""
+    begin, frames = _frames(kfs, key)
+    check_drawn(drawn, frames)
+    line = [tuple(map(float, point.position)) for point in drawn]
+    along = [0.0]
+    for a, b in zip(line, line[1:]):
+        along.append(along[-1] + math.dist(a, b))
+
+    def on_line(distance):
+        if distance >= along[-1]:   # past its end, straight on
+            k, beyond = len(line) - 2, distance - along[-2]
+        else:
+            k = max(0, bisect.bisect_right(along, distance) - 1)
+            beyond = distance - along[k]
+        a, b = line[k], line[k + 1]
+        return tuple(a[i] + (b[i] - a[i]) * beyond / (along[k + 1] - along[k]) for i in range(3))
+
+    def direction(camera, distance, look):
+        """(turn, tilt) of the way from ``camera`` to what ``look`` says."""
+        if look == "ahead" or not intro:
+            target = on_line(distance + LOOK_AHEAD)
+            target = (target[0], target[1] - 4.0, target[2])
+        else:
+            target = tuple(a + b for a, b in zip(crash if look == "crash" else car, (0.0, 1.5, 0.0)))
+        x, y, z = (b - a for a, b in zip(camera, target))
+        if math.hypot(x, y, z) < 1e-3:   # on top of what it looks at
+            return direction(camera, distance, "ahead")
+        return math.atan2(x, z), math.atan2(y, math.hypot(x, z))
+
+    data = bytearray(kfs)
+    first, seconds = struct.unpack_from("<f", kfs, begin)[0], duration(kfs, key)
+    fov = collections.Counter(kfs[begin + FRAME * k + 0x19] for k in range(frames)).most_common(1)[0][0]
+    for k, (stretch, share) in enumerate(_spread(line, frames)):
+        at = begin + FRAME * k
+        distance = along[stretch] + (along[stretch + 1] - along[stretch]) * share
+        camera = on_line(distance) if k < frames - 1 else line[-1]
+        turn, tilt = direction(camera, distance, drawn[stretch].look)
+        to_turn, to_tilt = direction(camera, distance, drawn[stretch + 1].look)
+        turn += math.remainder(to_turn - turn, math.tau) * share
+        tilt += (to_tilt - tilt) * share
+        look = (math.sin(turn) * math.cos(tilt), math.sin(tilt), math.cos(turn) * math.cos(tilt))
+        if intro:
+            if k < frames - 1:
+                struct.pack_into("<I", data, at + 0x14, SMOOTH)
+                struct.pack_into("<f", data, at, first + seconds * distance / along[-1])
+            data[at + 0x19] = fov
+        struct.pack_into("<3fI", data, at + 4, *camera, look_rotation(look))
+    return bytes(data)
+
+
+def draw_level_cameras(root: Path, event_key: str, level: int, drawn: DrawnCameras, files: dict | None = None) -> dict:
+    """The camera files (relative path -> bytes) of the paths ``drawn`` has: INTRO.KFS for its intro,
+    AFTER.KFS for its score camera. ``files`` holds versions already edited."""
+    result = {}
+    for rel, key, path, intro in ((INTRO, encode_identifier(event_key), drawn.intro, True),
+                                  (AFTER, after_key(level), drawn.score, False)):
+        if not path:
+            continue
+        data = files[rel] if files and rel in files else (Path(root) / rel).read_bytes()
+        try:
+            result[rel] = draw_path(data, key, path, intro, drawn.crash, drawn.car)
+        except ValueError as exc:
+            raise ValueError(f"{'Intro' if intro else 'Score'} camera: {exc}") from exc
+    return result
 
 
 def rail_level_cameras(root: Path, event_key: str, level: int, rail, files: dict | None = None) -> dict:
