@@ -195,6 +195,15 @@ class LevelPatchTests(unittest.TestCase):
             lp.make_patch(self.files, header, "header", levels=[1])
         self.assertEqual(lp.make_patch(self.files, header, "header").levels, ())
 
+    def test_level_filter_cuts_changes_that_run_from_one_level_into_the_next(self):
+        border = row(1)                                        # level 2's row ends where level 1's begins
+        both = edit(self.files[lp.STAGEHED], border - 1, b"\xA1\xA2")
+        self.assertEqual(lp.changed_runs(self.files[lp.STAGEHED], both), ((border - 1, b"\xA1\xA2"),))
+        for level, offset, value in ((1, border, b"\xA2"), (2, border - 1, b"\xA1")):
+            patch = lp.make_patch(self.files, {lp.STAGEHED: both}, f"level {level}", levels=[level])
+            self.assertEqual([item["level"] for item in patch.levels], [level])
+            self.assertEqual(patch.files[0].runs, ((offset, value),))
+
     def test_track_lookup_is_shared_by_moved_levels(self):
         def lookup(exe):
             return edit(exe, 0x100, b"LOOKUP")

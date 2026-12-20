@@ -18,6 +18,7 @@ from editor.camera_tools import OWN, drawn_cameras
 from editor.start_tab import StartTab
 from resources import iso_folder, level_patch, track_transfer as tt
 from resources.crash_events import bgd_path, load_crash_events
+from resources.crash_guard import EXECUTABLE, has_crash_guard
 from resources.event_places import level_numbers, places, start_transform
 from resources.goal_text import HIGHEST_ORIGINAL, MAX_BIG_GOAL, MAX_GOAL
 from resources.model_swap import (
@@ -31,7 +32,7 @@ from resources.native_traffic import read_groups
 from resources.start_grid import read_grid
 from resources.traffic_waves import (
     DENSITY_CRASH, DENSITY_WARNING, TRAILER_GROUP, TRAM_GROUP, TRUCK_TYPE, TYPE_NAMES, TrafficWave, WaveLane,
-    WaveVehicle, density_warning, lane_speed, loaded_models, read_waves, vehicle_total, vehicle_type_for,
+    WaveVehicle, crash_records, density_warning, lane_speed, loaded_models, read_waves, vehicle_total, vehicle_type_for,
     waves_from_dict, waves_to_dict, with_lane_speed, write_waves,
 )
 
@@ -49,16 +50,19 @@ LANE_RUN_UP = 250.0     # from a new lane's entry to the car put where the map w
 NOT_LOADED = " — not loaded yet"
 PLAY_NOTE = ("To test it, start THIS new ISO in PCSX2 (System → Boot ISO) and enter the event from the "
              "game menu. A savestate made with the original ISO brings the old event back.")
-# ASSUMPTION A-0005 (resources/goal_text.py): the patched briefing shows goals of seven digits right.
 BIG_GOALS_TITLE = f"EXPERIMENTAL: goals above ${MAX_GOAL:,}"
 BIG_GOALS_TEXT = (
     f"Burnout 3 was made for goals of up to ${MAX_GOAL:,}. Its highest gold is ${HIGHEST_ORIGINAL:,}.\n\n"
     f"With this mode on, a goal can go up to ${MAX_BIG_GOAL:,}:\n\n"
     "•  The level may be IMPOSSIBLE to win. The editor does not check that enough traffic can crash.\n"
-    "•  More traffic does not always help: the game stops working once more than 64 vehicles have crashed.\n"
-    "•  The export also changes the game's program (the space it keeps for each goal's text). "
-    "This was NOT play-tested yet: the numbers on the screen may come out wrong.\n\n"
+    "•  More traffic does not always help: the game freezes once more than 64 vehicles have crashed, unless "
+    "you also turn on \"let more than 64 vehicles crash\" on the Traffic waves page.\n"
+    "•  The export also changes the game's program (the space it keeps for each goal's text).\n\n"
     "Keep your original ISO, and beat the level yourself before you share it.")
+# ASSUMPTION A-0006 (resources/crash_guard.py): with the patched program the game goes on past 64 crashed vehicles.
+GUARD_LABEL = f"Experimental: let more than {DENSITY_CRASH} vehicles crash (patches the game's program)"
+GUARD_NOTE = ("The wreck farthest from the crash leaves the road instead of the game freezing, and its money still counts. "
+              "Every ISO you build while this is on has the patch. NOT VALIDATED: tested in PCSX2 only.")
 
 
 class NativeEventsWindow(tk.Toplevel):
@@ -292,9 +296,8 @@ class NativeEventsWindow(tk.Toplevel):
         self.goal_note.set(note)
         if allowed:
             self.big_goal_note.set(
-                f"⚠ EXPERIMENTAL MODE ON: goals up to ${MAX_BIG_GOAL:,}, NOT play-tested. The game's own gold never "
-                f"passes ${HIGHEST_ORIGINAL:,}: this level may be impossible to win. Beat it yourself before you "
-                "share it.")
+                f"⚠ EXPERIMENTAL MODE ON: goals up to ${MAX_BIG_GOAL:,}. The game's own gold never passes "
+                f"${HIGHEST_ORIGINAL:,}: this level may be impossible to win. Beat it yourself before you share it.")
             self.big_goal_banner.grid()
         else:
             self.big_goal_banner.grid_remove()
@@ -599,8 +602,8 @@ class NativeEventsWindow(tk.Toplevel):
         summary.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(10, 0))
         summary.columnconfigure(0, weight=1)
         self.wave_note = tk.StringVar()
-        ttk.Label(summary, textvariable=self.wave_note, style="Card.TLabel", wraplength=900).grid(
-            row=0, column=0, sticky="w")
+        wave_note = ttk.Label(summary, textvariable=self.wave_note, style="Card.TLabel", wraplength=900)
+        wave_note.grid(row=0, column=0, sticky="w")
         self.wave_warning = ttk.Label(summary, text="", style="Warning.TLabel", wraplength=900, justify="left")
         self.wave_warning.grid(row=1, column=0, sticky="w", pady=(2, 0))
         space = ttk.Frame(summary, style="Card.TFrame")
@@ -614,6 +617,34 @@ class NativeEventsWindow(tk.Toplevel):
                                      wraplength=760, justify="left")
         self.space_label.grid(row=0, column=1, sticky="w")
         self._space_base = (None, None)
+        self.crash_guard = tk.BooleanVar(value=False)   # off every time a game is opened
+        self.guard_button = ttk.Checkbutton(summary, text=GUARD_LABEL, variable=self.crash_guard,
+                                            style="Card.TCheckbutton", command=self.crash_guard_toggled)
+        self.guard_button.grid(row=3, column=0, sticky="w", pady=(6, 0))
+        self.guard_note = ttk.Label(summary, text=GUARD_NOTE, style="CardMuted.TLabel", wraplength=900, justify="left")
+        self.guard_note.grid(row=4, column=0, sticky="w", pady=(2, 0))
+        self.guard_note.grid_remove()
+
+        def wrap(event):
+            for label in (wave_note, self.wave_warning, self.guard_note):
+                label.configure(wraplength=max(300, event.width - 10))
+            self.space_label.configure(wraplength=max(200, event.width - 200))      # (the space bar is left of it)
+        summary.bind("<Configure>", wrap)
+
+    def set_crash_guard(self, on, fixed=False):
+        """Turn the patch for more than DENSITY_CRASH crashed vehicles on or off; ``fixed``: the game has it already."""
+        self.crash_guard.set(on)
+        self.guard_button.state(["disabled" if fixed else "!disabled"])
+        self.guard_note.configure(text=("This game's program already has the patch. " if fixed else "") + GUARD_NOTE)
+        self.crash_guard_toggled()
+
+    def crash_guard_toggled(self):
+        """The patch goes into every export while it is on."""
+        if self.crash_guard.get():
+            self.guard_note.grid()
+        else:
+            self.guard_note.grid_remove()
+        self.update_wave_note()
 
     def _wave_panel(self, parent):
         panel = ttk.Frame(parent, style="Card.TFrame")
@@ -856,9 +887,14 @@ class NativeEventsWindow(tk.Toplevel):
                            f"{total - placed} drive in later · up to {on_road} on the road · "
                            f"{self.free_space_text()}")
         base = self.initial[3] if getattr(self, "initial", None) and self.initial[3] else None
-        warning = density_warning(on_road, vehicle_total(base) if base is not None else None)
-        style = "Danger.TLabel" if on_road >= DENSITY_CRASH else "Warning.TLabel"
-        self.wave_warning.configure(text=("⚠ " + warning) if warning else "", style=style)
+        records, guarded = crash_records(self.schedule), self.crash_guard.get()
+        warning = density_warning(on_road, vehicle_total(base) if base is not None else None, records=records,
+                                  guarded=guarded)
+        freezes = records > DENSITY_CRASH and not guarded
+        if warning and freezes:
+            warning += f" To go past that, tick \"let more than {DENSITY_CRASH} vehicles crash\" below."
+        self.wave_warning.configure(text=("⚠ " + warning) if warning else "",
+                                    style="Danger.TLabel" if freezes else "Warning.TLabel")
         self.draw_space()
 
     def space_status(self):
@@ -2052,9 +2088,9 @@ class NativeEventsWindow(tk.Toplevel):
         if not original:
             return
         name = patches[0].title if len(patches) == 1 else f"{len(patches)} level patches"
-        if any(item.get("moved_to_track") or item.get("big_goals") for patch in patches for item in patch.levels) \
-                and "NOT VALIDATED" not in name:
-            name += " (NOT VALIDATED)"   # ASSUMPTIONS A-0001 (track_transfer.py) and A-0005 (goal_text.py)
+        if (any(item.get("moved_to_track") for patch in patches for item in patch.levels)
+                or any(level_patch.SHARED_GUARD in patch.program for patch in patches)) and "NOT VALIDATED" not in name:
+            name += " (NOT VALIDATED)"   # ASSUMPTIONS A-0001 (track_transfer.py) and A-0006 (crash_guard.py)
         dest = filedialog.asksaveasfilename(parent=self, title="Choose a new ISO file",
                                             initialdir=str(Path(original).parent), initialfile=name + ".iso",
                                             defaultextension=".iso", filetypes=[("ISO", "*.iso")])
@@ -2070,6 +2106,8 @@ class NativeEventsWindow(tk.Toplevel):
             lines = "\n".join(f"{item['level']}. {item['title']}"
                               + (f" (moved to {item['moved_to_track']}, NOT VALIDATED)"
                                  if item.get("moved_to_track") else "") for item in result["levels"])
+            if level_patch.SHARED_GUARD in result["program"]:
+                lines = f"{lines}\n{level_patch.GUARD_LINE}".strip()
             self.status.set(f"Verified copy at {dest}")
             dialog.finish(dest, note=f"Levels changed in this ISO:\n{lines}\n\n{PLAY_NOTE}")
 
@@ -2085,10 +2123,14 @@ class NativeEventsWindow(tk.Toplevel):
                 found = places(folder, events)
             except (OSError, ValueError):
                 found = {}
-            return events, found, tt.transfer_targets(folder), tt.variant_names(folder)
+            try:
+                guarded = has_crash_guard((folder / EXECUTABLE).read_bytes())
+            except OSError:
+                guarded = False
+            return events, found, tt.transfer_targets(folder), tt.variant_names(folder), guarded
 
         def loaded(result):
-            events, found, targets, names = result
+            events, found, targets, names, guarded = result
             if not self.can_discard():
                 self.status.set("The current folder and edits were kept.")
                 return
@@ -2096,6 +2138,7 @@ class NativeEventsWindow(tk.Toplevel):
             self.event = self.track = None
             self._roads_cache = {}
             self.targets, self.track_names = targets, names
+            self.set_crash_guard(guarded, fixed=guarded)     # a disc that has the patch keeps it in every export
             self.events.clear()
             if self.query.get():
                 self.query.set("")
@@ -2461,10 +2504,17 @@ class NativeEventsWindow(tk.Toplevel):
                 jobs += others
             elif plan is None:
                 return
-        if not jobs:
+        guard = self.crash_guard.get()
+        if not jobs and not guard:
             self.status.set("Change a model, a goal, the Crashbreaker wrecks, a traffic wave, the start, the "
                             "pickups or a camera first.")
             return
+        alone = not jobs        # the patch for more than 64 crashed vehicles can be the only change of an ISO
+        if alone:
+            jobs = [(event, current, (self.initial[0], None, {"expected_orders": self.initial[0]}))]
+        if guard:
+            # ASSUMPTION A-0006 (crash_guard.py): the patch is the same for every level, so each job may ask for it.
+            jobs = [(e, d, (orders, goals, dict(options, crash_guard=True))) for e, d, (orders, goals, options) in jobs]
         if to_iso:
             known = iso_folder.source_iso(game)   # the ISO an "Open ISO…" folder was copied from
             source = filedialog.askopenfilename(parent=self, title="Select the ISO that matches the extraction",
@@ -2473,12 +2523,12 @@ class NativeEventsWindow(tk.Toplevel):
                                                 filetypes=[("ISO", "*.iso")])
             if not source:
                 return
-            name = event.title.strip() if len(jobs) == 1 else f"{len(jobs)} events"
+            name = ("Burnout 3" if alone else event.title.strip() if len(jobs) == 1 else f"{len(jobs)} events")
             marks = []
             if any("transfer" in p[2] for _e, _d, p in jobs):
                 marks.append("moved to another track")   # ASSUMPTION A-0001 (track_transfer.py)
-            if any(p[2].get("big_goals") for _e, _d, p in jobs):
-                marks.append("goals above 999999")       # ASSUMPTION A-0005 (goal_text.py)
+            if guard:
+                marks.append(f"over {DENSITY_CRASH} crashed vehicles")      # ASSUMPTION A-0006 (crash_guard.py)
             if marks:
                 name += f" - {', '.join(marks)} (NOT VALIDATED)"
             dest = filedialog.asksaveasfilename(parent=self, title="Choose a new ISO file", initialdir=game.parent,
@@ -2488,7 +2538,7 @@ class NativeEventsWindow(tk.Toplevel):
             dest = filedialog.askdirectory(parent=self, title="Folder that will receive a new subfolder with the edited files")
         if not dest:
             return
-        titles = ", ".join(e.title.strip() for e, _d, _p in jobs)
+        titles = f"More than {DENSITY_CRASH} crashed vehicles" if alone else ", ".join(e.title.strip() for e, _d, _p in jobs)
         dialog = ProgressDialog(self, titles, to_iso) if to_iso else None
         self.progress_state = None
         self.patch_note = None

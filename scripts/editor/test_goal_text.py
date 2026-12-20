@@ -10,36 +10,45 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from editor.catalog import encode_identifier  # noqa: E402
 from editor.test_level_patch import GOALS, edit, game_files, row  # noqa: E402
-from resources import goal_text as gt, level_patch as lp, track_transfer as tt  # noqa: E402
+from resources import crash_guard as cg, goal_text as gt, level_patch as lp, track_transfer as tt  # noqa: E402
 
 LOOKUP_ORIGINAL = bytes(range(0x30, 0x30 + tt.TRACK_LOOKUP_SIZE))   # stands for FUN_003e8fc0's bytes
 GOAL_CODE = struct.pack("<9I", 0x3C000000, gt._room(gt.ORIGINAL_ROOM), gt._jal(gt.TEXT_POOL), 1, 2, 3, 4, 5,
                         gt._jal(gt.MONEY_TEXT))                     # the shape patch_goal_text checks
+GUARD_ROOM = bytes(i * 7 + 1 & 0xFF for i in range(cg.ROOM_SIZE))   # stands for the two unused functions
+SEGMENTS = ((0x100, 0x100, tt.TRACK_LOOKUP - 0x40), (0x200, 0x100, gt.GOAL_TEXT - 0x44),   # file offset, size, address
+            (0x300, cg.ROOM_SIZE, cg.ROOM), (0x900, 0x40, cg.SEARCH - 0x10),
+            (0x940, cg.MONEY_END + 8 - cg.COUNTDOWN, cg.COUNTDOWN))
 
 
 def fake_executable():
-    """A small ELF with the track lookup at file offset 0x140 and the goals' text code at 0x240."""
-    exe = bytearray(0x300)
+    """A small ELF with the places of the three patches: the track lookup at file offset 0x140, the goals' text code
+    at 0x240 and what the crash guard changes from 0x300 on."""
+    exe = bytearray(SEGMENTS[-1][0] + SEGMENTS[-1][1])
     exe[:4] = b"\x7fELF"
     struct.pack_into("<I", exe, 0x1C, 0x34)                      # program headers
-    struct.pack_into("<H", exe, 0x2C, 2)
-    for index, (offset, address) in enumerate(((0x100, tt.TRACK_LOOKUP - 0x40), (0x200, gt.GOAL_TEXT - 0x44))):
-        struct.pack_into("<6I", exe, 0x34 + 32 * index, 1, offset, address, address, 0x100, 0x100)
+    struct.pack_into("<H", exe, 0x2C, len(SEGMENTS))
+    for index, (offset, size, address) in enumerate(SEGMENTS):
+        struct.pack_into("<6I", exe, 0x34 + 32 * index, 1, offset, address, address, size, size)
     exe[0x140:0x140 + len(LOOKUP_ORIGINAL)] = LOOKUP_ORIGINAL
     exe[0x240:0x240 + len(GOAL_CODE)] = GOAL_CODE
+    for address, code, new in cg.guard_changes():
+        offset = tt._elf_offset(bytes(exe), address, len(new))
+        exe[offset:offset + len(new)] = GUARD_ROOM if code is None else code
     return bytes(exe)
 
 
-def patch_lookup_hash(case):
-    """Let patch_track_lookup take the synthetic executable during ``case``."""
-    patcher = mock.patch.object(tt, "TRACK_LOOKUP_SHA256", hashlib.sha256(LOOKUP_ORIGINAL).hexdigest())
-    patcher.start()
-    case.addCleanup(patcher.stop)
+def patch_hashes(case):
+    """Let patch_track_lookup and patch_crash_guard take the synthetic executable during ``case``."""
+    for module, name, original in ((tt, "TRACK_LOOKUP_SHA256", LOOKUP_ORIGINAL), (cg, "ROOM_SHA256", GUARD_ROOM)):
+        patcher = mock.patch.object(module, name, hashlib.sha256(original).hexdigest())
+        patcher.start()
+        case.addCleanup(patcher.stop)
 
 
 class GoalTextPatchTests(unittest.TestCase):
     def setUp(self):
-        patch_lookup_hash(self)
+        patch_hashes(self)
         self.exe = fake_executable()
 
     def test_every_allowed_goal_fits_its_text_in_every_money_style(self):
@@ -78,7 +87,7 @@ class GoalTextLevelPatchTests(unittest.TestCase):
     """Level patches with goals above $999,999 share the executable's change, as moved levels do."""
 
     def setUp(self):
-        patch_lookup_hash(self)
+        patch_hashes(self)
         self.files = dict(game_files(), **{lp.EXECUTABLE: fake_executable()})
         self.wide = gt.patch_goal_text(self.files[lp.EXECUTABLE])
 
@@ -95,14 +104,15 @@ class GoalTextLevelPatchTests(unittest.TestCase):
         self.assertEqual(merged[lp.EXECUTABLE], self.wide)
         self.assertEqual(merged[lp.STAGEHED], self.stagehed(n1=1_400_000, n2=2_000_000))
         self.assertEqual([(item["level"], item.get("big_goals")) for item in levels], [(1, True), (2, True)])
-        self.assertIn("goals above $999,999, NOT VALIDATED", lp.describe(one))
+        self.assertIn("(goals above $999,999)", lp.describe(one))
+        self.assertEqual(one.program, (lp.SHARED_GOALS,))
 
     def test_a_patch_of_one_level_takes_the_room_only_when_it_needs_it(self):
         both = {lp.STAGEHED: self.stagehed(n1=1_400_000, n2=3000), lp.EXECUTABLE: self.wide}
         self.assertIn(lp.EXECUTABLE, lp.make_patch(self.files, both, "one", levels=[1]).paths())
         small = lp.make_patch(self.files, both, "two", levels=[2])
         self.assertNotIn(lp.EXECUTABLE, small.paths())
-        self.assertNotIn("NOT VALIDATED", lp.describe(small))
+        self.assertNotIn("goals above", lp.describe(small))
 
     def test_a_moved_level_and_a_big_goal_keep_their_own_bytes_of_the_executable(self):
         prg = self.files[lp.PRGDATA]

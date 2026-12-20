@@ -29,15 +29,22 @@ curve nearest a list of cars (FUN_00353780; read as the cars of the crash).
 
 move_camera moves each point and turns each rotation like the level; the rest stays. In
 PCSX2 both cameras of moved levels followed them, on another track
-(resources/track_transfer.py) and at another junction of the same track. A path keeps the
-shape it had at the old place, so at the new one it can pass through buildings or trees,
-fly in the void or under the ground: the game's paths sit over the roads of their own place
-(96-97 % of the points), a moved one mostly does not (38-43 %). So "Move the whole level"
-lays both paths along the car's road at the new place instead (follow_rail), at the heights
-of the game's own paths over the road.
+(resources/track_transfer.py) and at another junction of the same track. A path that keeps the
+shape it had at the old place passes through buildings or trees at the new one, flies in the
+void or under the ground (a play test showed it, Marina Mayhem moved to another track): the
+game's paths sit over the roads of their own place (96-97 % of the points), such a path mostly
+does not (38-43 %). So move_camera fits the path to the car's road at the new place (_fit): each
+point keeps its distance along that road, its offset beside it, within the street, and its height
+over it. The levels whose car leaves its road before the crash have no such road and keep the shape
+of their paths.
+"Move the whole level" lays both paths along the car's road instead unless the user chooses
+otherwise (follow_rail), at the heights of the game's own paths over the road.
 
 Either camera can also take a path drawn in the editor (draw_path): a few points, each with
-what the camera looks at there. NOT VALIDATED: no drawn path was played yet.
+what the camera looks at there. The game flies it as drawn (play test of Shut Up and Jump moved
+to another track). That path began 91 units from the nearest road and 43 over it and showed the
+edge of the map there; the same flight over the road showed the whole street, also from the crash
+back to the car. FAR_FROM_ROAD and TOO_HIGH are the limits the game's own intros keep.
 """
 from __future__ import annotations
 
@@ -63,12 +70,17 @@ SCORE_SPAN = (160.0, 100.0)   # a road score camera runs from this far before th
 LOOK_AHEAD = 40.0             # the score camera looks this far ahead along its path, 4 units lower
 HEADROOM = 2.5                # under a bridge a road camera stays this far below the bridge's road surface
 LOWEST = 1.5                  # but at least this high over its own road
+OWN_LOWEST = 0.5              # a level's own path fitted to a new road stays this high over it (the game's own: 0.4 and up)
+OWN_BEND = 10.0               # it turns with the road as the road runs from this far before to this far after a point
+STREET_EDGE = 3.5             # and goes at most this far past its outermost lanes, or as far as at the old place
 MAX_SPEED = 45.0              # a road intro flies at most this fast (units a second): from a far start it begins nearer
 SMOOTH = 0x80000020           # flags of a keyframe the camera leaves by moving on to the next one
 RAIL_STEP_MARGIN = 5.0        # a bridge this close to the stretch around a keyframe lowers it too
 LOOKS = ("ahead", "crash", "car")   # what a drawn intro looks at: ahead along its path, the crash area, the player's car
 SHORTEST_DRAWN = 10.0         # a drawn path is at least this long
 FASTEST_ORIGINAL = 61.0       # units a second: the fastest of the game's own intros, on average
+FAR_FROM_ROAD = 40.0          # 95 of the game's 100 intros stay this close to the centre line of a road
+TOO_HIGH = 22.0               # and all of them at most this high over it
 
 
 @dataclass(frozen=True)
@@ -237,15 +249,90 @@ def duration(kfs: bytes, key: int) -> float:
 def move_camera(kfs: bytes, key: int, mover) -> bytes:
     """A camera file (INTRO.KFS by event key, AFTER.KFS by ``after_key``) with the keyframes
     of ``key`` moved like the level (``mover`` from resources/relocate.py): each point moves
-    and each rotation turns by the mover's angle; times, flags and field of view stay."""
+    and each rotation turns by the mover's angle, or both follow the car's road at the new
+    place (_fit) when the mover has it; times, flags and field of view stay."""
     start, frames = _frames(kfs, key)
     data = bytearray(kfs)
-    for frame in range(frames):
-        at = start + FRAME * frame
-        struct.pack_into("<3f", data, at + 4, *mover.point(struct.unpack_from("<3f", kfs, at + 4)))
-        word = struct.unpack_from("<I", kfs, at + ROTATION)[0]
-        struct.pack_into("<I", data, at + ROTATION, turn_rotation(word, mover.angle))
+    spots = [start + FRAME * frame for frame in range(frames)]
+    path = [(struct.unpack_from("<3f", kfs, at + 4), struct.unpack_from("<I", kfs, at + ROTATION)[0]) for at in spots]
+    if getattr(mover, "rails", None):
+        path = _fit(path, *(_Road(*rail) for rail in mover.rails))
+    else:
+        path = [(mover.point(point), turn_rotation(word, mover.angle)) for point, word in path]
+    for at, (point, word) in zip(spots, path):
+        struct.pack_into("<3f", data, at + 4, *point)
+        struct.pack_into("<I", data, at + ROTATION, word)
     return bytes(data)
+
+
+class _Road:
+    """The car's road at a level's place (relocate.Mover.rails), to place cameras by it."""
+
+    def __init__(self, points, start, _junction, clearances, sides):
+        self.points, self.start, self.clearances, self.sides = points, start, clearances, sides
+        self.along = _rail_along(points)
+
+    def nearest(self, point) -> float:
+        """The distance along the road of its point nearest ``point``."""
+        best = None
+        for k, (a, b) in enumerate(zip(self.points, self.points[1:])):
+            dx, dz = b[0] - a[0], b[2] - a[2]
+            length2 = dx * dx + dz * dz
+            t = 0.0 if length2 <= 1e-12 else ((point[0] - a[0]) * dx + (point[2] - a[2]) * dz) / length2
+            t = min(1.0, max(0.0, t))
+            gap = math.hypot(a[0] + t * dx - point[0], a[2] + t * dz - point[2])
+            if best is None or gap < best[0]:
+                best = (gap, self.along[k] + t * (self.along[k + 1] - self.along[k]))
+        return best[1]
+
+    def frame(self, distance):
+        """(the road's point at ``distance``, its horizontal direction from OWN_BEND units before to as much after)."""
+        low = min(max(distance - OWN_BEND, 0.0), max(self.along[-1] - 2.0 * OWN_BEND, 0.0))
+        a, b = (_rail_point(self.points, self.along, low + more) for more in (0.0, 2.0 * OWN_BEND))
+        length = math.hypot(b[0] - a[0], b[2] - a[2]) or 1.0
+        return _rail_point(self.points, self.along, distance), ((b[0] - a[0]) / length, (b[2] - a[2]) / length)
+
+    def side(self, distance):
+        """The offsets of the outermost lanes of its street there (relocate.street_sides)."""
+        return self.sides[min(bisect.bisect_left(self.along, distance), len(self.sides) - 1)]
+
+
+def _fit(path, old: _Road, new: _Road):
+    """The keyframes ((point, rotation), ...) of a level's own path with their place by the car's road kept: as
+    far along the road from the car's start, as far beside it and as high over it at the new place as at the
+    old one, and turned as the road is. Where the new street has no lanes on the side the path flies over, the
+    whole path goes to the car's other side, seen as in a mirror, when it fits better there; what still lies
+    past the street's edge is drawn in to it. Never under the new road, nor inside a bridge over it."""
+    placed = []
+    for point, word in path:
+        distance = old.nearest(point)
+        (x, y, z), way = old.frame(distance)
+        x, z, (low, high) = point[0] - x, point[2] - z, old.side(distance)
+        beside, there = z * way[0] - x * way[1], distance + new.start - old.start
+        edges = (max(STREET_EDGE, low - beside), max(STREET_EDGE, beside - high))    # how far past the outermost lanes
+        low, high = new.side(there)
+        placed.append((word, way, there, x * way[0] + z * way[1], beside, point[1] - y,
+                       (low - edges[0], high + edges[1]), (low - edges[1], high + edges[0])))
+    outside = lambda offset, room: max(0.0, room[0] - offset, offset - room[1])     # noqa: E731
+    mirrored = (sum(outside(-p[4], p[7]) for p in placed) + 1.0 < sum(outside(p[4], p[6]) for p in placed))
+    result = []
+    for word, way, there, ahead, beside, height, room, other in placed:
+        (x, y, z), (nx, nz) = new.frame(there)
+        ahead += there - min(max(there, 0.0), new.along[-1])        # past an end of the new road: straight on
+        beside, room = (-beside, other) if mirrored else (beside, room)
+        beside = min(max(beside, room[0]), room[1])
+        bridge = min((c for c, d in zip(new.clearances, new.along) if c is not None and abs(d - there) <= 2.0 * OWN_BEND),
+                     default=None)
+        if bridge is not None:
+            height = min(height, max(LOWEST, bridge - HEADROOM))
+        if mirrored:
+            look = look_direction(word)
+            along, aside = look[0] * way[0] + look[2] * way[1], look[0] * way[1] - look[2] * way[0]
+            word = look_rotation((along * nx - aside * nz, look[1], along * nz + aside * nx))
+        else:
+            word = turn_rotation(word, math.atan2(nz, nx) - math.atan2(way[1], way[0]))
+        result.append(((x + ahead * nx - beside * nz, y + max(height, OWN_LOWEST), z + ahead * nz + beside * nx), word))
+    return result
 
 
 def _rail_along(points) -> list[float]:
@@ -373,7 +460,7 @@ def draw_path(kfs: bytes, key: int, drawn, intro: bool, crash, car) -> bytes:
     ``crash`` (the centre of the crash area) or at ``car`` (the player's car), without roll; between two
     points the look turns from one to the other, the shorter way round. Flags and field of view are
     follow_rail's. The score camera gets only the points: the game looks along them itself.
-    NOT VALIDATED in the game."""
+    The game flies the path as it is (a play test showed it)."""
     begin, frames = _frames(kfs, key)
     check_drawn(drawn, frames)
     line = [tuple(map(float, point.position)) for point in drawn]

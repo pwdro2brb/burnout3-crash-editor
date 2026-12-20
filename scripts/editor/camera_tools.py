@@ -187,19 +187,25 @@ class CameraTools:
                         problems.append(f"the intro flies {speed:.0f} units a second, faster than any of the game's "
                                         "own: draw it shorter")
                 notes.append(text + ".")
+                problem = self._out_of_sight(which)
+                if problem is not None:
+                    problems.append(problem)
         if mode == ROAD:
             notes.append("Both cameras fly along the car's road, a few units over it.")
         elif mode == OWN and self.moved is not None:
-            problems.append("the level's own paths were made for the old place: here they can go through buildings or "
-                            "the ground")
+            if all(getattr(mover, "rails", None) for mover in self.moved.movers):
+                notes.append("Both cameras keep the level's own paths, fitted to the road here: as far beside it and as "
+                             "high over it as at the old place. They can still pass through a building.")
+            else:
+                problems.append("the level's own paths were made for the old place and its car leaves its road there, "
+                                "so they cannot be fitted to the road here: they can go through buildings or the ground")
         elif mode == DRAWN:
             rest = [name.lower() for which, name in CAMERA_NAMES.items() if not self.camera_points(which)]
             if rest:
                 notes.append(f"The {' and the '.join(rest)} {'go' if len(rest) > 1 else 'goes'} "
                              + ("along the car's road" if usual == ROAD else "the level's own way")
                              + " until you draw a path.")
-            problems.append("drawn paths were NOT play-tested yet; the map shows only the roads, so a camera can go "
-                            "through a building")
+            problems.append("the map shows only the roads, so a camera can go through a building: watch it in the game")
         self.camera_note.set(" ".join(notes + [f"⚠ {text[0].upper()}{text[1:]}." for text in problems]))
 
     def camera_mode_chosen(self):
@@ -246,7 +252,7 @@ class CameraTools:
         self._set_points(which, self.camera_points(which) or getattr(self.cameras, which, ()),
                          f"{CAMERA_NAMES[which]}: click the map where it flies, in order (2 to {frames} points)."
                          + (" Pass through the crash area: the game shows the part nearest the wrecks."
-                            if which == "score" else ""))
+                            if which == "score" else " The game's own intros go from the car to the crash."))
         self.drawing = which
         self.tools.select(self.camera_page)
         self.draw_buttons[which].configure(text="Stop drawing")
@@ -262,6 +268,11 @@ class CameraTools:
     def ground(self, point):
         """The height of the road nearest ``point`` as the map shows it (x, z). Where roads pass over one
         another: the one whose height is nearest that of the start or the crash area, whichever is closer."""
+        return self._road_under(point)[1]
+
+    def _road_under(self, point):
+        """(how far ``point`` is from the nearest road as the map shows it, the height of that road: ``ground``);
+        0.0 and the height of the start or the crash area without roads."""
         x, z = point[0], point[2]
         near = min((self.grid.position, crash_centre(self.grid, self.moved, self.initial)),
                    key=lambda p: math.hypot(p[0] - x, p[2] - z))[1]
@@ -273,9 +284,25 @@ class CameraTools:
                 a, b = path["center"][index][1], path["center"][index + 1][1]
                 hits.append((gap, a + (b - a) * share))
         if not hits:
-            return near
+            return 0.0, near
         nearest = min(hits)[0]
-        return min((height for gap, height in hits if gap <= nearest + 10.0), key=lambda height: abs(height - near))
+        return nearest, min((height for gap, height in hits if gap <= nearest + 10.0),
+                            key=lambda height: abs(height - near))
+
+    def _out_of_sight(self, which):
+        """What to say of the points of a drawn path that are too far from the roads or too high over them, or
+        None: the game's map is made to be seen from its roads."""
+        bad = []
+        for number, point in enumerate(self.camera_points(which), start=1):
+            gap, road = self._road_under(point.position)
+            if gap > cam.FAR_FROM_ROAD or point.position[1] - road > cam.TOO_HIGH:
+                bad.append(str(number))
+        if not bad:
+            return None
+        return (f"{CAMERA_NAMES[which].lower()}: point{'s' if len(bad) > 1 else ''} {', '.join(bad)} "
+                f"{'are' if len(bad) > 1 else 'is'} far from the roads or high over them, where the game can show the "
+                f"edge of its map. Its own intros stay within {cam.FAR_FROM_ROAD:.0f} units of a road and "
+                f"{cam.TOO_HIGH:.0f} over it")
 
     def _over_road(self, at, height):
         """The point ``height`` units over the road at the map's (x, z) ``at``."""

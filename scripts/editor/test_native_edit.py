@@ -14,7 +14,8 @@ from resources.crash_events import (
     CrashEvent, CRASHBREAKER_OFFSET, STAGE_KEYS, STAGE_STRIDE, STAGE_TABLE,
     THRESHOLDS_OFFSET, bgd_path, stagehed_path,
 )
-from editor.test_goal_text import fake_executable
+from editor.test_goal_text import fake_executable, patch_hashes
+from resources.crash_guard import patch_crash_guard
 from resources.goal_text import EXECUTABLE, patch_goal_text
 from resources.native_edit import export_resources, prepare_changes, prepare_many
 from resources.native_traffic import reorder_groups
@@ -141,6 +142,49 @@ class NativeEditTests(unittest.TestCase):
         self.assertEqual((folder / EXECUTABLE).read_bytes(), patch_goal_text(exe))
         (self.root / EXECUTABLE).write_bytes(patch_goal_text(exe))          # an ISO that already has the room
         self.assertNotIn(EXECUTABLE, prepare_changes(self.root, self.event, GROUPS, goals, big_goals=True))
+
+    def test_more_than_64_crashed_vehicles_patch_the_executable_alone_or_with_other_changes(self):
+        patch_hashes(self)
+        exe = fake_executable()
+        with self.assertRaisesRegex(ValueError, "^More than 64 crashed vehicles also change .* no SLUS_210.50"):
+            prepare_changes(self.root, self.event, GROUPS, crash_guard=True)
+        with self.assertRaisesRegex(ValueError, "^Goals above 999,999 and more than 64 crashed vehicles also change"):
+            prepare_changes(self.root, self.event, GROUPS, (2_000_000, 2, 1), big_goals=True, crash_guard=True)
+        (self.root / EXECUTABLE).write_bytes(exe)
+        plan = prepare_changes(self.root, self.event, GROUPS, crash_guard=True)
+        self.assertEqual(plan, {EXECUTABLE: (exe, patch_crash_guard(exe))})
+        folder = export_resources(self.root, self.output, self.event, plan)
+        self.assertEqual((folder / EXECUTABLE).read_bytes(), patch_crash_guard(exe))
+        plan = prepare_changes(self.root, self.event, self.new_order, (2_000_000, 2, 1), big_goals=True, crash_guard=True)
+        self.assertEqual(set(plan), {self.stage_name, self.track_name, EXECUTABLE})
+        self.assertEqual(plan[EXECUTABLE][1], patch_goal_text(patch_crash_guard(exe)))
+
+    def test_every_event_of_an_export_can_ask_for_the_crash_guard(self):
+        patch_hashes(self)
+        exe = fake_executable()
+        (self.root / EXECUTABLE).write_bytes(exe)
+        other = replace(self.event, key="1G0003USC2V1", track="US_C2_V1", stage_offset=STAGE_TABLE + STAGE_STRIDE)
+        pair = struct.pack("<QQ", encode_identifier(other.track), encode_identifier(other.key))
+        stage, track = bytearray(self.stage.read_bytes()), bytearray(self.track.read_bytes())
+        stage[other.stage_offset:] = stage[STAGE_TABLE:other.stage_offset]
+        for data, offset in ((stage, other.stage_offset), (track, other.bgd_stage_offset)):
+            data[offset + STAGE_KEYS:offset + STAGE_KEYS + 16] = pair
+        self.stage.write_bytes(stage)
+        path = bgd_path(self.root, other.track)
+        path.parent.mkdir(parents=True)
+        path.write_bytes(track)
+        plan = prepare_many(self.root, [(event, self.new_order, None, {"crash_guard": True})
+                                        for event in (self.event, other)])
+        self.assertEqual(plan[EXECUTABLE], (exe, patch_crash_guard(exe)))
+        self.assertEqual(len(plan), 3)                                  # the program and both tracks
+
+    def test_a_game_that_has_the_crash_guard_needs_another_change(self):
+        patch_hashes(self)
+        (self.root / EXECUTABLE).write_bytes(patch_crash_guard(fake_executable()))
+        with self.assertRaisesRegex(ValueError, "before exporting. The game's program already lets more than 64"):
+            prepare_changes(self.root, self.event, GROUPS, crash_guard=True)
+        plan = prepare_changes(self.root, self.event, self.new_order, crash_guard=True)
+        self.assertEqual(set(plan), {self.track_name})
 
     def test_reject_changed_group_order_even_on_goals_only_export(self):
         self.track.write_bytes(reorder_groups(self.track.read_bytes(), EVENT, self.new_order))

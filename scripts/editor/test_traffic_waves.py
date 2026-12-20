@@ -145,6 +145,20 @@ class TrafficWaveTests(unittest.TestCase):
         shrunk = tw.write_waves(edited, EVENT, replace(again, waves=again.waves[:1]))
         self.assertEqual([w.start for w in tw.read_waves(shrunk, EVENT).waves], [0.0])
 
+    def test_removing_a_wave_from_the_game_s_own_layout(self):
+        """There the wave table comes before the lanes, so a shorter one starts where the old one did; and the
+        first wave sets lane speeds, as in all of the game's levels."""
+        first = tw.with_lane_speed(self.schedule, 0, 0, 0, 40.0)
+        bgd = tw.write_waves(self.bgd, EVENT, first)
+        waves = tw.read_waves(bgd, EVENT).waves
+        self.assertEqual(len(waves[0].speeds), 1)
+        for kept in (waves[:1], (replace(waves[1], start=0.0),)):     # the last wave goes; the first one goes
+            edited = tw.write_waves(bgd, EVENT, replace(first, waves=kept))
+            self.assertEqual(struct.unpack_from("<2I", edited, EVENT + 0x4C), (0x100, 1))
+            self.assertEqual(tw.read_waves(edited, EVENT).waves, kept)
+            self.assertEqual(edited[EVENT:EVENT + 0x4C], bgd[EVENT:EVENT + 0x4C])     # the rest of the block stays
+            self.assertEqual(edited[EVENT + 0x110:EVENT + 0x138], bgd[EVENT + 0x110:EVENT + 0x138])   # (unknown tables)
+
     def test_rejects_schedules_the_game_cannot_follow(self):
         s = self.schedule
         w0, w1 = s.waves
@@ -232,6 +246,7 @@ class TrafficWaveTests(unittest.TestCase):
         schedule = replace(self.schedule, waves=(replace(self.schedule.waves[0], lanes=(late,) + self.schedule.waves[0].lanes[1:]),
                                                  replaced))
         self.assertEqual(tw.vehicle_total(schedule), 4 + 2)  # the 20 s truck never enters
+        self.assertEqual([tw.crash_records(s) for s in (self.schedule, schedule)], [7, 7])     # and a trailer
 
     def test_a_level_without_traffic_keeps_its_waves_and_speeds(self):
         empty = tw.without_traffic(self.schedule)
@@ -246,9 +261,21 @@ class TrafficWaveTests(unittest.TestCase):
     def test_density_warning_thresholds_never_block(self):
         self.assertEqual(tw.density_warning(50), "")
         self.assertIn("does not work properly", tw.density_warning(51))
-        self.assertIn("crashed in tests", tw.density_warning(64))
+        self.assertNotIn("freezes", tw.density_warning(64))
+        self.assertIn("freezes when one more crashes. Above 50 the game does not", tw.density_warning(65))
         self.assertEqual(tw.density_warning(56, original=56), "")
         self.assertIn("above 50", tw.density_warning(57, original=56))
+
+    def test_trailers_take_the_records_for_crashed_vehicles_too(self):
+        warning = tw.density_warning(40, records=70)
+        self.assertIn("40 vehicles (70 with the trailers): the game has room for 64", warning)
+        self.assertNotIn("does not work properly", warning)               # 40 vehicles are not too many to drive
+        self.assertEqual(tw.density_warning(40, records=64), "")
+        self.assertEqual(tw.density_warning(56, original=56, records=65), "")       # as in one of the game's levels
+        self.assertEqual(tw.density_warning(40, records=70, guarded=True), "")
+        warning = tw.density_warning(70, records=90, guarded=True)        # the patch does not make traffic lighter
+        self.assertIn("70 vehicles (90 with the trailers): above 50", warning)
+        self.assertNotIn("freezes", warning)
 
     def test_blocks_overlapping_or_unsupported_tables(self):
         overlap = bytearray(self.bgd)

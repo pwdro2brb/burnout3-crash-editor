@@ -272,7 +272,7 @@ def capacity_summary(snapshot: dict[str, Any]) -> str:
     if isinstance(warning, str) and warning:
         parts.append(warning)
     independent = sum(1 for v in vehicles if v.get('type') != 11)
-    density = density_warning(independent)
+    density = density_warning(independent, records=len(vehicles))       # (a trailer is a vehicle of its own here)
     if density:
         parts.append(density)
     return ' · '.join(parts)
@@ -707,8 +707,9 @@ class EditorApp:
         self.export_button.grid(row=0, column=2, padx=(6, 0))
         self.export_button.grid_remove()
         self.experimental_warning = ttk.Label(footer,
-            text='High risk of freezes or lost physics. Above 50 vehicles the game does not work properly; '
-                 'around 64 crashed vehicles it crashed in tests. Save a state before testing. '
+            text='High risk of freezes or lost physics. Above 50 vehicles the game does not work properly; it '
+                 'freezes when more than 64 have crashed, trailers included (an ISO exported with "let more than 64 '
+                 'vehicles crash", on the Traffic waves page, goes on). Save a state before testing. '
                  'The queue uses groups of up to 8; resume and pause to finish each group.',
             style='Danger.TLabel', wraplength=1000)
         self.experimental_warning.grid(row=1, column=0, columnspan=3, sticky='w', pady=(6, 0))

@@ -344,6 +344,139 @@ def schedule_with(*waves, roads=12):
     return WaveSchedule(tuple(waves), tuple(TrafficSource((k,), (0,)) for k in range(roads)), {"COMPCAR14": 0})
 
 
+class OwnPlaceTests(unittest.TestCase):
+    """The place a level is built around, which a move takes to the chosen one (relocate.own_place)."""
+
+    HIGHWAY = {"paths": [road(0, (-1000, 0, 0), (3000, 0, 0), 400), road(1, (3000, 0, 10), (-1000, 0, 10), 400),
+                         road(2, (0, 0, -300), (0, 0, 300)), road(3, (900, 0, -300), (900, 0, 300))]}
+
+    @staticmethod
+    def grid(position, at, *pickups):
+        return sg.StartGrid((at[1], 0.0, -at[0]), (0.0, 1.0, 0.0), (at[0], 0.0, at[1]), position,
+                            tuple(sg.Pickup(5, 1, (float(x), 1.8, float(z))) for x, z in pickups), ())
+
+    @staticmethod
+    def traffic(**lanes):
+        """A schedule with so many vehicles on each road (p1=8: eight on road 1)."""
+        rows = tuple(WaveLane(int(name[1:]), 0, 0.0, count, tuple(car(100.0 + 15 * k) for k in range(count)))
+                     for name, count in lanes.items())
+        return schedule_with(TrafficWave(0.0, rows))
+
+    def place(self, schedule, grid, roads=None, junctions=None):
+        roads = self.HIGHWAY if roads is None else roads
+        junctions = jn.find_junctions(roads) if junctions is None else junctions
+        pickups = [p.position for p in grid.pickups] or [grid.position]
+        centre = tuple(sum(p[k] for p in pickups) / len(pickups) for k in range(3))
+        return rl.own_place(schedule, grid, roads, junctions, centre), junctions
+
+    def test_a_junction_behind_the_car_is_not_the_level_s_place(self):
+        # The car starts 100 units past the junction at x = 0 and crashes 180 units on, between junctions.
+        grid = self.grid((100.0, 0.0, 0.0), (1.0, 0.0), (270, 0), (280, 0), (290, 0))
+        place, junctions = self.place(self.traffic(p1=8), grid)
+        self.assertEqual(sorted(round(j["centre"][0]) for j in junctions), [0, 900])
+        self.assertTrue(place["spot"])
+        self.assertAlmostEqual(place["centre"][0], 280.0, delta=1.0)
+        # The traffic then keeps its distance to the car: it starts 180 units before the new junction too.
+        there = next(j for j in junctions if round(j["centre"][0]) == 900)
+        plan = rl.relocate(self.traffic(p1=8), grid, self.HIGHWAY, place, there, approach=0)
+        self.assertAlmostEqual(plan.grid.position[0], there["centre"][0] - 180.0, delta=1.5)
+        self.assertAlmostEqual(plan.grid.pickups[1].position[0], there["centre"][0], delta=1.5)
+
+    def test_the_junction_the_car_drives_into_is_the_level_s_place(self):
+        grid = self.grid((700.0, 0.0, 0.0), (1.0, 0.0), (880, 0), (900, 0), (925, 0))
+        place, junctions = self.place(self.traffic(p1=4, p3=6), grid)
+        self.assertIn(place, junctions)
+        self.assertEqual(round(place["centre"][0]), 900)
+        place, _ = self.place(None, grid)                                # no traffic: the pickups tell
+        self.assertEqual(round(place["centre"][0]), 900)
+
+    def test_the_drive_goes_along_the_car_s_road_up_to_its_first_pass(self):
+        # A race route that passes the place twice: 300 units from its start, and again much later, nearer.
+        corners = [(0, 0, 0), (600, 0, 0), (600, 0, 400), (0, 0, 400), (0, 0, 20), (600, 0, 20)]
+        centers, distances = [], [0.0]
+        for a, b in zip(corners, corners[1:]):
+            centers += [tuple(a[k] + (b[k] - a[k]) * i / 40 for k in range(3)) for i in range(40)]
+        centers.append(corners[-1])
+        for a, b in zip(centers, centers[1:]):
+            distances.append(distances[-1] + math.dist(a, b))
+        route = {"id": 5, "center": centers, "control_centers": centers, "control_distances": distances}
+        at, gap = rl._first_pass(route, 0.0, (300.0, 0.0, 15.0))
+        self.assertAlmostEqual(at, 300.0, places=3)
+        self.assertAlmostEqual(gap, 15.0, places=3)
+        at, gap = rl._first_pass(route, 700.0, (300.0, 0.0, 15.0))       # past the first pass: the second one
+        self.assertAlmostEqual(gap, 5.0, places=3)
+        self.assertGreater(at, 1900.0)
+        lead, way = rl._drive({"paths": [route]}, self.grid((50.0, 0.0, 0.0), (1.0, 0.0)), {"centre": (300.0, 0.0, 15.0)})
+        self.assertAlmostEqual(lead, 250.0, places=3)
+        self.assertAlmostEqual(way[0], 1.0, places=3)
+
+    def test_a_car_that_turns_into_the_road_of_the_crash_comes_in_along_it(self):
+        ramp = road(4, (0, 0, -400), (0, 0, -20))
+        roads = {"paths": [ramp, road(1, (-1000, 0, 0), (1000, 0, 0), 200)]}
+        grid = self.grid((0.0, 0.0, -320.0), (0.0, 1.0), (240, 0), (250, 0), (260, 0))
+        place, _ = self.place(self.traffic(p1=9), grid, roads)
+        self.assertTrue(place["spot"])
+        self.assertAlmostEqual(place["centre"][0], 250.0, delta=1.0)
+        lead, way = rl._drive(roads, grid, place)
+        self.assertAlmostEqual(lead, math.hypot(250.0, 320.0), delta=1.0)     # the straight distance
+        self.assertAlmostEqual(way[0], 1.0, places=6)                         # and the way of the road there
+
+    def test_a_car_that_jumps_onto_a_road_comes_in_straight(self):
+        roads = {"paths": [road(1, (-1000, 0, 0), (1000, 0, 0), 200)]}
+        grid = self.grid((0.0, 12.0, -200.0), (0.0, 1.0), (0, 0))             # no road where it starts
+        place, _ = self.place(self.traffic(p1=9), grid, roads, junctions=[])
+        self.assertTrue(place["spot"])
+        lead, way = rl._drive(roads, grid, place)
+        self.assertAlmostEqual(lead, 200.0, delta=0.5)
+        self.assertAlmostEqual(way[1], 1.0, places=6)                         # the road there runs across its way
+
+    def test_without_roads_or_a_place_ahead_the_nearest_junction_stands_in(self):
+        near, far = {"centre": (0.0, 0.0, 50.0), "paths": []}, {"centre": (0.0, 0.0, 900.0), "paths": []}
+        grid = self.grid((0.0, 0.0, 0.0), (0.0, 1.0), (0, 60))
+        self.assertIs(rl.own_place(None, grid, {"paths": []}, [far, near], (0.0, 0.0, 60.0)), near)
+        self.assertIs(rl.own_place(None, grid, None, [far, near], (0.0, 0.0, 60.0)), near)
+        self.assertIsNone(rl.own_place(None, grid, {"paths": []}, [], (0.0, 0.0, 60.0)))
+        # Pickups behind the car: nothing lies ahead of it, so the nearest junction, or the road there.
+        back = self.grid((1500.0, 0.0, 0.0), (1.0, 0.0), (1200, 0))
+        junctions = jn.find_junctions(self.HIGHWAY)
+        place = rl.own_place(None, back, self.HIGHWAY, junctions, (1200.0, 0.0, 0.0))
+        self.assertEqual(round(place["centre"][0]), 900)
+        self.assertTrue(rl.own_place(None, back, self.HIGHWAY, [], (1200.0, 0.0, 0.0))["spot"])
+
+    def test_the_move_knows_the_car_s_road_at_both_places(self):
+        grid = self.grid((700.0, 0.0, 0.0), (1.0, 0.0), (900, 0))
+        _, junctions = self.place(None, grid)
+        here = next(j for j in junctions if round(j["centre"][0]) == 900)
+        there = next(j for j in junctions if round(j["centre"][0]) == 0)
+        plan = rl.relocate(self.traffic(p1=4), grid, self.HIGHWAY, here, there, approach=0)
+        for rail, at in zip(plan.mover.rails, (here, there)):
+            points, start, junction, clearances, sides = rail
+            self.assertAlmostEqual(start, rl.OWN_REACH, places=3)
+            self.assertAlmostEqual(junction - start, at["centre"][0] - (at["centre"][0] - 200.0), delta=1.5)
+            self.assertAlmostEqual(points[-1][0], at["centre"][0] + rl.OWN_REACH, delta=1.5)
+            self.assertEqual((len(clearances), len(sides)), (len(points), len(points)))
+            self.assertEqual(sides[0], (0.0, 10.0))               # the lane of the other way, 10 units beside it
+        # A car that turns into the road of its crash has no such road: its cameras keep their shape.
+        ramp = road(4, (500, 0, -400), (500, 0, -20))
+        roads = {"paths": [ramp, *self.HIGHWAY["paths"]]}
+        turning = self.grid((500.0, 0.0, -320.0), (0.0, 1.0), (900, 0))
+        plan = rl.relocate(self.traffic(p1=4), turning, roads, here, there, approach=0)
+        self.assertIsNone(plan.mover.rails)
+
+    def test_the_street_beside_the_car_s_road(self):
+        lanes = [road(k, (-300, y, z), (300, y, z)) for k, (y, z) in
+                 enumerate(((0, 0), (0, 6), (0, 12), (0, -6), (0, 40), (9, 18), (0, -30)))]
+        lanes.append(road(9, (300, 0, 24), (-300, 0, 24)))              # the other way, beyond a median of 12
+        lanes.append(road(10, (0, 0, -300), (0, 0, 300)))               # a crossing road is no lane of it
+        rail = tuple((float(x), 0.0, 0.0) for x in range(-100, 101, 5))
+        sides = rl.street_sides({"paths": lanes}, rail)
+        # -30 and 40 are other streets (more than 13 units from the next lane), 18 is a bridge.
+        self.assertEqual(set(sides), {(-6.0, 24.0)})
+        back = rl.street_sides({"paths": lanes}, rail[::-1])            # seen the other way, the sides change
+        self.assertEqual(set(back), {(-24.0, 6.0)})
+        self.assertEqual(rl.street_sides({"paths": []}, rail[:2]), ((0.0, 0.0), (0.0, 0.0)))
+
+
 class RoadSpotTests(unittest.TestCase):
     """A level moved to a spot of a road instead of a junction, and its lanes recreated there."""
 

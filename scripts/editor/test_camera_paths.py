@@ -70,6 +70,18 @@ def assert_turned(test, word, turned, mover, tolerance=3.0):
 STRAIGHT = (tuple((float(x), 10.0, 0.0) for x in range(0, 401, 5)), 100.0, 300.0)   # car at 100, junction at 300
 
 
+def street(corners, start, sides=(-30.0, 30.0), bridge=None):
+    """The car's road at a place, as relocate.Mover.rails has it: a point every 5 units along ``corners``, the
+    car at ``start``, the outermost lanes at ``sides`` and a ``bridge`` (distance, height over the road)."""
+    points, at = [], 0.0
+    for a, b in zip(corners, corners[1:]):
+        steps = round(math.hypot(b[0] - a[0], b[2] - a[2]) / 5.0)
+        points += [tuple(a[k] + (b[k] - a[k]) * i / steps for k in range(3)) for i in range(steps)]
+    points.append(corners[-1])
+    heights = tuple(bridge[1] if bridge is not None and k * 5.0 == bridge[0] else None for k in range(len(points)))
+    return tuple(points), start, start + 200.0, heights, (sides,) * len(points)
+
+
 def keyframes(kfs, key, times, fovs, last_flags, flags=None):
     """``kfs`` with the times, fields of view, ``flags`` (when given) and last flags of the path of ``key`` set."""
     data = bytearray(kfs)
@@ -271,6 +283,63 @@ class CameraPathTests(unittest.TestCase):
             cam.move_camera(bytes(broken), KEY, mover)
         with self.assertRaisesRegex(ValueError, "camera file is not in the researched layout"):
             cam.points(struct.pack("<I", 200) + kfs[4:], KEY)         # more entries than fit before the data
+
+    def fitted(self, points, old, new, looks=LOOK):
+        """The level's own ``points`` (each looking along ``looks``) moved from the road ``old`` to ``new``."""
+        mover = rl.Mover((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 0.0, rails=(old, new))
+        kfs = camera_file(((cam.after_key(1), ((1.0, 1.0, 1.0),), 0.0), (KEY, points, 0.0)))
+        moved = cam.move_camera(kfs, KEY, mover)
+        self.assertEqual(cam.points(moved, cam.after_key(1)), cam.points(kfs, cam.after_key(1)))
+        start, frames = cam._frames(moved, KEY)
+        words = [struct.unpack_from("<I", moved, start + cam.FRAME * k + cam.ROTATION)[0] for k in range(frames)]
+        return cam.points(moved, KEY), [cam.look_direction(word) for word in words]
+
+    def test_the_level_s_own_path_keeps_its_place_by_the_new_road(self):
+        # At the old place the car drives east from (100, 10, 0); at the new one north from (50, 0, 100).
+        old = street([(0.0, 10.0, 0.0), (600.0, 10.0, 0.0)], 100.0)
+        new = street([(50.0, 0.0, 0.0), (50.0, 0.0, 700.0)], 100.0)
+        points = ((95.0, 14.0, 4.0), (200.0, 18.0, -6.0), (350.0, 11.0, 0.0))
+        found, looks = self.fitted(points, old, new)
+        # As far along the road from the start, as far beside it (left is left) and as high over it.
+        assert_points(self, found, ((46.0, 4.0, 95.0), (56.0, 8.0, 200.0), (50.0, 1.0, 350.0)))
+        east = cam.look_direction(cam.pack_rotation(LOOK))
+        for look in looks:                                       # turned as the road is: east became north
+            self.assertLess(angle(look, (-east[2], east[1], east[0])), 3.0)
+
+    def test_the_level_s_own_path_follows_the_bends_and_the_height_of_the_new_road(self):
+        old = street([(0.0, 0.0, 0.0), (600.0, 0.0, 0.0)], 100.0)
+        # 200 units east, then north, climbing one unit in ten.
+        new = street([(0.0, 0.0, 0.0), (200.0, 0.0, 0.0), (200.0, 40.0, 400.0)], 100.0)
+        found, looks = self.fitted(((110.0, 5.0, 3.0), (400.0, 5.0, 3.0), (500.0, -9.0, 0.0)), old, new)
+        assert_points(self, found[:2], ((110.0, 5.0, 3.0), (197.0, 25.0, 200.0)))
+        self.assertAlmostEqual(found[2][1], 30.0 + cam.OWN_LOWEST, places=3)       # 9 under the old road: over this one
+        self.assertLess(angle(looks[0], cam.look_direction(cam.pack_rotation(LOOK))), 3.0)
+        # Past the end of the new road the path goes on straight.
+        short = street([(0.0, 0.0, 0.0), (300.0, 0.0, 0.0)], 100.0)
+        assert_points(self, self.fitted(((420.0, 5.0, 3.0),), old, short)[0], ((420.0, 5.0, 3.0),))
+
+    def test_the_level_s_own_path_passes_under_a_bridge_of_the_new_road(self):
+        old = street([(0.0, 0.0, 0.0), (600.0, 0.0, 0.0)], 100.0)
+        new = street([(0.0, 0.0, 0.0), (600.0, 0.0, 0.0)], 100.0, bridge=(300.0, 8.0))
+        found, _ = self.fitted(((200.0, 12.0, 0.0), (295.0, 12.0, 0.0)), old, new)
+        self.assertAlmostEqual(found[0][1], 12.0, places=3)
+        self.assertAlmostEqual(found[1][1], max(cam.LOWEST, 8.0 - cam.HEADROOM), places=3)
+
+    def test_the_level_s_own_path_stays_over_the_lanes_of_the_new_street(self):
+        # At the old place it flies over the lanes on the car's right (12 units); the new street has them on its
+        # left: the whole path changes sides, seen as in a mirror.
+        old = street([(0.0, 0.0, 0.0), (600.0, 0.0, 0.0)], 100.0, sides=(-12.0, 6.0))
+        new = street([(0.0, 0.0, 0.0), (600.0, 0.0, 0.0)], 100.0, sides=(0.0, 36.0))
+        points = ((110.0, 4.0, -12.0), (300.0, 4.0, -5.0))
+        found, looks = self.fitted(points, old, new)
+        assert_points(self, found, ((110.0, 4.0, 12.0), (300.0, 4.0, 5.0)))
+        x, y, z = cam.look_direction(cam.pack_rotation(LOOK))
+        for look in looks:
+            self.assertLess(angle(look, (x, y, -z)), 3.0)
+        # A narrower street: what lies past its edge is drawn in to it, with its old distance past the edge.
+        narrow = street([(0.0, 0.0, 0.0), (600.0, 0.0, 0.0)], 100.0, sides=(-4.0, 4.0))
+        found, _ = self.fitted(((110.0, 4.0, -12.0), (300.0, 4.0, -3.0), (400.0, 4.0, 14.0)), old, narrow)
+        assert_points(self, found, ((110.0, 4.0, -4.0 - cam.STREET_EDGE), (300.0, 4.0, -3.0), (400.0, 4.0, 12.0)))
 
     def test_the_last_path_of_a_file_ends_with_the_file(self):
         """Level 100's paths are last in both files: they declare a sector the file does not have."""
