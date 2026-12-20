@@ -14,8 +14,10 @@ Only the texts need this. The game compares the score with the goals as whole nu
 Crash event as text. Some languages put the sign after the number and a space between them
 ("9,999,999 $"): the longest text is then 11 characters and its end mark, which 12 still hold.
 
-ASSUMPTION A-0005, NOT VALIDATED: with 12 characters the briefing shows goals of seven digits
-right. This was not seen in the game yet. Without it the goals still count.
+ASSUMPTION A-0005, confirmed by the user's play test (18/12/2026, PCSX2): with 12 characters the
+briefing shows goals of seven digits right ($1,400,000 / $850,000 / $550,000 and $9,999,999).
+So does the World Tour's, and beating a gold of $2,000,000 there gives the medal (19/12/2026).
+Without the patch the goals still count.
 """
 from __future__ import annotations
 

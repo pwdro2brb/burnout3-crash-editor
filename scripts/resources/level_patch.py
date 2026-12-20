@@ -10,7 +10,7 @@ ISO can build the edited copy from it (``build_iso``), and several patches can g
 * each patch is laid over the original files on its own, so two patches combine when they
   change different bytes, or the same bytes to the same values (the executable's track
   lookup, which every level moved to another track needs, is the same in all of them, and
-  so is the room for goals above $999,999);
+  so are the room for goals above $999,999 and the patch for more than 64 crashed vehicles);
 * two patches that change one byte to different values are refused, and so are two patches
   that change the same level: taking both would mix two versions of the level;
 * a patch made on top of others (the editor's patch of an ISO it built from an edited ISO)
@@ -22,8 +22,9 @@ STAGEHED.BIN, its record in PRGDATA.BIN, its stage in a track file (the slot in 
 header, the descriptor sector and the four resources it points to, in the original and in the
 edited layout), and its two camera paths (INTRO.KFS by the event key, AFTER.KFS by the level
 number). The executable's track lookup patch (track_transfer.patch_track_lookup) is shared by
-every moved level, and its goal text patch (goal_text.patch_goal_text) by every level with a goal
-above $999,999. Any other changed byte belongs to no level.
+every moved level, its goal text patch (goal_text.patch_goal_text) by every level with a goal
+above $999,999, and its crash guard (crash_guard.patch_crash_guard), which changes nothing until
+64 vehicles have crashed, by every level. Any other changed byte belongs to no level.
 
 ``patch_from_isos`` makes a patch from an edited ISO and the original one (an ISO from any
 earlier version of the editor works: they all change files in place); ``make_patch`` makes one
@@ -31,6 +32,7 @@ from files in memory, for example an export's change set, and can keep only some
 """
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 import hashlib
 import json
@@ -40,7 +42,7 @@ import struct
 from typing import Iterable, Mapping
 
 from editor.catalog import decode_identifier, encode_identifier
-from resources import goal_text as gt, track_transfer as tt
+from resources import crash_guard as cg, goal_text as gt, track_transfer as tt
 from resources.camera_paths import AFTER, CAMERA_DATA, INTRO, after_key
 from resources.crash_events import (
     FIRST_CRASH, STAGE_KEYS, STAGE_STRIDE, STAGE_TABLE, THRESHOLDS_OFFSET, _read_progression, _read_titles,
@@ -59,6 +61,7 @@ EXECUTABLE = tt.EXECUTABLE
 CONTEXT = (STAGEHED, PRGDATA, GLOBALUS, INTRO, AFTER, EXECUTABLE)   # read to tell the owner of a byte
 SHARED_LOOKUP = "track lookup"   # owner of the executable's track lookup patch
 SHARED_GOALS = "goal text"       # owner of the executable's patch for goals above $999,999
+SHARED_GUARD = "crash guard"     # owner of the executable's patch for more than 64 crashed vehicles
 RECORD_SIZE = 0x18               # a level's progression record: pair (track, key), index, mode
 RESOURCE_PAIRS = 0x3BC           # a stage descriptor's four (size, offset) resource pairs
 TRACK_FILE = re.compile(r"TRACKS/(US|EU|AS)/([CMP][0-9]+_V[0-9]+)/GAMEDATA\.BGD")
@@ -120,6 +123,7 @@ class Patch:
     levels: tuple[dict, ...] = ()        # what the patch changes, level by level (shown to the player)
     executable_sha256: str = ""          # SHA-256 of the executable on the disc the patch was made on
     notes: str = ""
+    program: tuple[str, ...] = ()        # which of the executable's own patches it holds (SHARED_LOOKUP...)
 
     def paths(self) -> tuple[str, ...]:
         return tuple(f.path for f in self.files)
@@ -214,19 +218,24 @@ def _track_parts(bgd: bytes, keys: Mapping[str, int]) -> list[tuple[int, int, in
 
 def _executable_parts(original: bytes, patched: bytes) -> list[tuple[int, int, str]]:
     """(start, end, owner) of the executable's changed bytes when the editor's own patches, one or
-    both, make ``patched`` out of ``original``; [] for any other change. They share no byte."""
-    for owners in ((SHARED_LOOKUP,), (SHARED_GOALS,), (SHARED_LOOKUP, SHARED_GOALS)):
-        data, parts = original, []
+    more, make ``patched`` out of ``original``; [] for any other change. They share no byte."""
+    data, parts = original, []
+    for owner, patch in ((SHARED_LOOKUP, tt.patch_track_lookup), (SHARED_GOALS, gt.patch_goal_text),
+                         (SHARED_GUARD, cg.patch_crash_guard)):
         try:
-            for owner in owners:
-                after = tt.patch_track_lookup(data) if owner == SHARED_LOOKUP else gt.patch_goal_text(data)
-                parts += [(offset, offset + len(raw), owner) for offset, raw in changed_runs(data, after)]
-                data = after
-        except ValueError:   # not the release the patches were made for
+            runs = changed_runs(original, patch(original))
+        except ValueError:   # not the release the patch was made for
             continue
-        if parts and data == patched:
-            return parts
-    return []
+        if runs and all(patched[offset:offset + len(raw)] == raw for offset, raw in runs):
+            parts += [(offset, offset + len(raw), owner) for offset, raw in runs]
+            data = patch(data)
+    return parts if parts and data == patched else []
+
+
+def program_patches(original: bytes, patched: bytes) -> tuple[str, ...]:
+    """The editor's own patches (SHARED_LOOKUP, SHARED_GOALS, SHARED_GUARD) that make the executable
+    ``patched`` out of ``original``."""
+    return tuple(dict.fromkeys(owner for _start, _end, owner in _executable_parts(original, patched)))
 
 
 class Context:
@@ -259,7 +268,7 @@ class Context:
         return self.titles.get(level, f"Level {level}")
 
     def parts(self, path: str, original: bytes, patched: bytes) -> list[tuple[int, int, object]]:
-        """(start, end, owner) of the parts of one file: a level number, SHARED_LOOKUP or SHARED_GOALS."""
+        """(start, end, owner) of the parts of one file: a level number or the name of a shared patch."""
         if path == STAGEHED:
             return [(STAGE_TABLE + row * STAGE_STRIDE, STAGE_TABLE + (row + 1) * STAGE_STRIDE, level)
                     for row, level in self.rows.items()]
@@ -282,6 +291,16 @@ class Context:
             end = offset + len(raw)
             result.append({owner for start, stop, owner in parts if start < end and stop > offset})
         return result
+
+    def pieces(self, path: str, original: bytes, patched: bytes, runs) -> tuple[tuple[int, bytes], ...]:
+        """The runs cut wherever a part begins or ends: the bytes of two owners can stand side by side."""
+        edges = sorted({edge for start, end, _owner in self.parts(path, original, patched) for edge in (start, end)})
+        result = []
+        for offset, raw in runs:
+            end = offset + len(raw)
+            cuts = [offset, *edges[bisect_right(edges, offset):bisect_left(edges, end)], end]
+            result += [(a, raw[a - offset:b - offset]) for a, b in zip(cuts, cuts[1:])]
+        return tuple(result)
 
     def moved(self, patched_prgdata: bytes | None) -> dict[int, str]:
         """Levels whose progression record names another track: level -> new track."""
@@ -318,9 +337,9 @@ def make_patch(original_files: Mapping[str, bytes], patched_files: Mapping[str, 
 
     ``original_files`` holds the original of every edited file and the CONTEXT files that exist.
     ``levels`` keeps only the bytes of those level numbers (and the executable's track lookup
-    when one of them is moved to another track, and its goal text room when one has a goal
-    above $999,999); a changed byte that belongs to no level then stops the patch, since it
-    could be needed by any level.
+    when one of them is moved to another track, its goal text room when one has a goal above
+    $999,999, and its crash guard); a changed byte that belongs to no level then stops the
+    patch, since it could be needed by any level.
     """
     context = Context(original_files)
     wanted = None if levels is None else set(levels)
@@ -328,12 +347,14 @@ def make_patch(original_files: Mapping[str, bytes], patched_files: Mapping[str, 
         raise ValueError("Levels run from 1 to 100.")
     moved = context.moved(patched_files.get(PRGDATA))
     big = context.big_goals(patched_files.get(STAGEHED))
-    files, found = [], {}
+    files, found, program = [], {}, ()
     for path in sorted(patched_files):
         original, patched = original_files[path], patched_files[path]
         runs = changed_runs(original, patched)
         if not runs:
             continue
+        if wanted is not None:
+            runs = context.pieces(path, original, patched, runs)
         owners = context.owners(path, original, patched, runs)
         if wanted is not None:
             keep = []
@@ -342,27 +363,29 @@ def make_patch(original_files: Mapping[str, bytes], patched_files: Mapping[str, 
                     raise ValueError(f"{path} has changes at 0x{run[0]:X} that belong to no level; "
                                      "make a patch of the whole ISO instead.")
                 if (owner & wanted or (SHARED_LOOKUP in owner and any(level in moved for level in wanted))
-                        or (SHARED_GOALS in owner and big & wanted)):
+                        or (SHARED_GOALS in owner and big & wanted) or SHARED_GUARD in owner):
                     keep.append((run, owner))
             if not keep:
                 continue
-            runs, owners = tuple(run for run, _ in keep), [owner for _, owner in keep]
-            data = bytearray(original)
-            for offset, raw in runs:
+            owners, data = [owner for _run, owner in keep], bytearray(original)
+            for (offset, raw), _owner in keep:
                 data[offset:offset + len(raw)] = raw
             patched = bytes(data)
+            runs = changed_runs(original, patched)
         for owner in owners:
             for level in owner:
                 if isinstance(level, int):
                     found.setdefault(level, set()).add(path)
         files.append(FilePatch(path, len(original), sha256(original), sha256(patched), runs))
-    if not files:
+        if path == EXECUTABLE:
+            program = program_patches(original, patched)
+    if not files or (wanted is not None and not found):
         raise ValueError("The edited files are the same as the original ones: there is nothing to patch.")
     if len(title) > MAX_TITLE:
         raise ValueError(f"Use a title of at most {MAX_TITLE} characters.")
     exe = original_files.get(EXECUTABLE)
     return Patch(title, tuple(files), _level_summary(context, found, moved, big),
-                 sha256(exe) if exe is not None else "", notes)
+                 sha256(exe) if exe is not None else "", notes, program)
 
 
 def combine(original_files: Mapping[str, bytes], patches: Iterable[Patch]) -> tuple[dict[str, bytes], tuple[dict, ...]]:
@@ -449,7 +472,7 @@ def patch_to_dict(patch: Patch) -> dict:
     return {
         "format": FORMAT, "version": VERSION,
         "game": {"serial": SERIAL, "executable_sha256": patch.executable_sha256},
-        "title": patch.title, "notes": patch.notes, "levels": list(patch.levels),
+        "title": patch.title, "notes": patch.notes, "levels": list(patch.levels), "program": list(patch.program),
         "files": [{"path": f.path, "size": f.size, "original_sha256": f.original_sha256,
                    "patched_sha256": f.patched_sha256,
                    "runs": [f"{offset:X}:{raw.hex()}" for offset, raw in f.runs]} for f in patch.files],
@@ -470,10 +493,11 @@ def patch_from_dict(data) -> Patch:
         raise ValueError(f"This patch is for another release of the game (this editor reads {SERIAL}).")
     exe = game.get("executable_sha256", "")
     title, notes = data.get("title"), data.get("notes", "")
-    levels = data.get("levels", [])
+    levels, program = data.get("levels", []), data.get("program", [])       # (no "program" before version 1.3)
     if (not isinstance(title, str) or not title.strip() or len(title) > MAX_TITLE or not isinstance(notes, str)
             or (exe and not _hex64(exe)) or not isinstance(levels, list)
-            or not all(isinstance(item, dict) for item in levels)):
+            or not all(isinstance(item, dict) for item in levels)
+            or not isinstance(program, list) or not all(isinstance(name, str) for name in program)):
         raise ValueError("The patch's title, notes or level list is invalid.")
     files, seen, total = [], set(), 0
     for item in data.get("files") or []:
@@ -502,7 +526,7 @@ def patch_from_dict(data) -> Patch:
         files.append(FilePatch(path, size, item["original_sha256"], item["patched_sha256"], tuple(parsed)))
     if not files:
         raise ValueError("The patch changes no file.")
-    return Patch(title.strip(), tuple(files), tuple(levels), exe, notes)
+    return Patch(title.strip(), tuple(files), tuple(levels), exe, notes, tuple(program))
 
 
 def save_patch(patch: Patch, path: Path) -> Path:
@@ -529,17 +553,22 @@ def load_patch(path: Path) -> Patch:
     return patch_from_dict(data)
 
 
+GUARD_LINE = "The game's program: more than 64 vehicles can crash (NOT VALIDATED)"
+
+
 def describe(patch: Patch) -> str:
     """One line per level the patch changes (as recorded when it was made)."""
     lines = []
     for item in patch.levels:
         line = f"{item.get('level', '?')}. {item.get('title', '')}"
-        marks = [f"moved to {item['moved_to_track']}"] if item.get("moved_to_track") else []
+        marks = [f"moved to {item['moved_to_track']}, NOT VALIDATED"] if item.get("moved_to_track") else []
         if item.get("big_goals"):
             marks.append(f"goals above ${gt.MAX_GOAL:,}")
         if marks:
-            line += f" ({', '.join(marks)}, NOT VALIDATED)"
+            line += f" ({'; '.join(marks)})"
         lines.append(line)
+    if SHARED_GUARD in patch.program:
+        lines.append(GUARD_LINE)        # ASSUMPTION A-0006 (crash_guard.py)
     return "\n".join(lines) if lines else "No level (other changes only)."
 
 
@@ -632,4 +661,5 @@ def build_iso(original_iso: Path, patches: Iterable[Patch], destination: Path, p
     if not changes:
         raise ValueError("The patches change nothing.")
     result = export_iso(Path(original_iso), Path(destination), changes, progress=progress)
-    return dict(result, levels=levels)
+    program = program_patches(*changes[EXECUTABLE]) if EXECUTABLE in changes else ()
+    return dict(result, levels=levels, program=program)

@@ -85,6 +85,8 @@ def main(argv=None) -> int:
             for item in result["levels"]:
                 moved = f" (moved to {item['moved_to_track']}, NOT VALIDATED)" if item.get("moved_to_track") else ""
                 print(f"    {item['level']}. {item['title']}{moved}")
+            if lp.SHARED_GUARD in result["program"]:
+                print(f"    {lp.GUARD_LINE}")
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

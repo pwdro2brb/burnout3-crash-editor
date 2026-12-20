@@ -156,8 +156,8 @@ buildings, trees and tunnel ceilings over the road, since the track's roads are 
 editor knows of the scenery. The user played the Cliff Hanger test ISO and both cameras
 worked.
 
-Before road cameras, the editor moved both paths with the level: each point moved and each
-rotation turned with it (`move_camera`; the packing keeps the turn within about 2°). The
+Before road cameras, the editor moved both paths with the level as one block: each point moved
+and each rotation turned with it (the packing keeps the turn within about 2°). The
 first version (PR #20) moved only the points, so after a move that turns the level the
 intro camera looked off by the move's angle (31° in the Corner Chaos test). A moved path
 keeps the shape it had at the old place, and the game's paths are made for their place.
@@ -171,6 +171,44 @@ level but looked wrong at the new place: in Corner Chaos moved from J6 to J4 of 
 the cameras showed empty space or the ground from below. Levels moved with the editor
 before December 2026 kept both cameras at the old place.
 
+## The level's own paths at a new place
+
+The author can also keep the level's own paths. Moved as one block (above), the intro of Marina
+Mayhem (level 3 at AS_C1_V2 J9) went through a building and the ground in the user's play test
+of 18/12/2026. `move_camera` now fits both paths to the car's road there, from 400 units before
+its start to 400 past the crash place:
+
+- a keyframe keeps its distance along the road, how far beside it and how high over it it is,
+  and where it looks, seen from the road;
+- when the street there has its other lanes on the car's other side, the whole path changes
+  sides, as in a mirror;
+- what would still fly more than 3.5 units past the street's outermost lanes is drawn in to
+  that line, unless the path was as far past them at the old place. Nothing is under the road,
+  and under a bridge both cameras fly lower, as the road cameras do.
+
+In 21 of the 100 levels the car leaves its road before the crash (it turns or jumps onto
+another), so there is no such road to follow: their paths still move as one block, and the
+editor warns about it.
+
+158 moves of the other 79 levels, with "by a road" for a point within 20 units of a road and
+0.3 to 22 units over it:
+
+| Camera | Paths | Points by a road | Under the ground | Paths by a road all the way |
+| --- | --- | --- | --- | --- |
+| Intro | the game's, at their own place | 99.4 % | 0 % | 97 % |
+| | moved as one block | 43.1 % | 16.6 % | 8 % |
+| | fitted | 94.9 % | 0.2 % | 83 % |
+| Score | the game's, at their own place | 98.2 % | 0.2 % | 86 % |
+| | moved as one block | 48.5 % | 15.0 % | 6 % |
+| | fitted | 82.1 % | 2.0 % | 26 % |
+
+The score camera's paths are long, and the game shows only the stretch near the wrecks. In
+PCSX2, Marina Mayhem's fitted intro shows the car, the avenue and the traffic at that junction,
+and goes through nothing, written into memory and then from an ISO the editor built (the path
+of the play test went through grass, scaffolding and the ground). A fitted path can still pass
+through a building:
+the editor knows only the roads.
+
 ## Choosing how the cameras go
 
 The **Cameras** page of the Start and pickups tab offers three ways, and the window that
@@ -178,7 +216,7 @@ The **Cameras** page of the Start and pickups tab offers three ways, and the win
 
 - **Along the car's road**: the road cameras above, the automatic way of a moved level.
 - **The level's own paths**: the only automatic way of a level that did not move. In a moved
-  level both paths are moved and turned with it, as before road cameras.
+  level both paths are [fitted to the road there](#the-levels-own-paths-at-a-new-place).
 - **Drawn on the map**: the author clicks the points where the intro, the score camera or
   both fly (`draw_path`). A camera without a drawn path goes the automatic way.
 
@@ -197,5 +235,11 @@ before it, and the author can change it.
   it looks ahead by itself and runs only the stretch near the wrecks. A path that does not
   pass through the crash area is mostly not shown.
 
-NOT VALIDATED: no drawn path was played yet. The editor knows only the roads of a track, so
-it cannot tell whether a path goes through a building.
+The user played two drawn paths (Shut Up and Jump at AS_M1_V2 J4, 18/12/2026). The game flew
+them as drawn, but the intro began at a point 91 units from the nearest road and 43 over it,
+and from there it showed the edge of the map before it reached the car. The game's map is made
+to be seen from its roads: in 95 % of the levels the own intro stays within 38 units of a road,
+and none is more than 21.4 over it. The page now names the points of a drawn path that are
+more than 40 units from a road or 22 over it. The same flight drawn over the road showed the
+whole street in PCSX2. The editor knows only the roads of a track, so it cannot tell whether a
+path goes through a building.

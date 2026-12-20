@@ -85,10 +85,11 @@ class LevelChoices:
 
 
 class LevelDialog(tk.Toplevel):
-    """Asks what to keep of a level and, when it moves (``cameras``), how its cameras go there.
-    ``LevelDialog.ask(...)`` waits for the answer: LevelChoices, or None when cancelled."""
+    """Asks what to keep of a level and, when it moves (``cameras``), how its cameras go there (``fitted``:
+    its own paths can follow the road there). ``LevelDialog.ask(...)`` waits for the answer: LevelChoices, or
+    None when cancelled."""
 
-    def __init__(self, parent, text, counts, *, cameras=True):
+    def __init__(self, parent, text, counts, *, cameras=True, fitted=False):
         super().__init__(parent)
         self.choices = None
         self.title("Move the whole level" if cameras else "Clear the level")
@@ -116,8 +117,11 @@ class LevelDialog(tk.Toplevel):
             ttk.Label(body, text="Cameras (the intro and the score screen)", style="Section.TLabel").pack(
                 anchor="w", pady=(14, 2))
             for value, label in ((ROAD, "Automatic: both fly along the car's road, a few units over it"),
-                                 (OWN, "The level's own camera paths, moved and turned with it. They were made for "
-                                       "the old place, so here they can go through buildings or the ground"),
+                                 (OWN, "The level's own camera paths, fitted to the road there: as far beside it and as "
+                                       "high over it as here" if fitted else
+                                       "The level's own camera paths, moved and turned with it. Its car leaves its road "
+                                       "before the crash, so\nthey cannot be fitted to the new one: they can go through "
+                                       "buildings or the ground"),
                                  (DRAWN, "I choose: draw where each camera flies on the map, after the move")):
                 ttk.Radiobutton(body, text=label, value=value, variable=self.cameras,
                                 style="Card.TRadiobutton").pack(anchor="w", pady=(2, 0))
@@ -141,8 +145,8 @@ class LevelDialog(tk.Toplevel):
         self.destroy()
 
     @classmethod
-    def ask(cls, parent, text, counts, *, cameras=True):
-        dialog = cls(parent, text, counts, cameras=cameras)
+    def ask(cls, parent, text, counts, *, cameras=True, fitted=False):
+        dialog = cls(parent, text, counts, cameras=cameras, fitted=fitted)
         theme.centre(dialog, parent)
         dialog.grab_set()
         dialog.accept_button.focus_set()
@@ -168,6 +172,7 @@ class StartTab(CameraTools):
         self._sources = {}
         self._junctions = {}
         self._junction_cache = {}
+        self._own_cache = None
         self._section_cache = {}
         self._wall_cache = {}
         self._staged_cache = {}
@@ -388,7 +393,7 @@ class StartTab(CameraTools):
         problem = self._transfer_problem()
         if problem:
             return "⚠ " + problem
-        old = self._own_junction()
+        old = self._own_place()
         if old is None:
             return ""
         if self.target_track is None and math.dist(old["centre"], target["centre"]) < 1.0:
@@ -777,19 +782,27 @@ class StartTab(CameraTools):
         self._set(theirs, f"Start, pickups and ramps copied from level {self.window.numbers.get(key, '?')} "
                           f"({distance:.0f} units away).")
 
-    def _own_junction(self):
-        """The place the level is built around: where the last move took it, else the junction of
-        its track nearest its pickups (or its start)."""
+    def _own_place(self):
+        """The place the level is built around: where the last move took it, else the junction of its track,
+        or the spot of a road, where its car, its traffic and its pickups meet (relocate.own_place)."""
         if self.moved is not None and self.moved.place is not None:
             return self.moved.place
-        centre = crash_centre(self.grid, None, self.initial)
+        window, schedule = self.window, self.cleared or self.window.schedule   # (a cleared level: what it had)
+        key = (self.grid, id(schedule), self.target_track, id(self._junctions))
+        if self._own_cache is not None and self._own_cache[0] == key:
+            return self._own_cache[1]
         if self.target_track is None:
-            junctions = list(self._junctions.values())
+            junctions = [j for j in self._junctions.values() if not j.get("spot")]
         else:
-            found, spots = self._places()
-            junctions = [dict(j, label=f"J{index}") for index, j in enumerate(found)]
-        junctions = [j for j in junctions if not j.get("spot")]
-        return min(junctions, key=lambda j: math.dist(j["centre"], centre)) if junctions else None
+            junctions = [dict(j, label=f"J{index}") for index, j in enumerate(self._places()[0])]
+        grid = self.grid if self.grid.pickups or self.initial is None else replace(self.grid,
+                                                                                   pickups=self.initial.pickups)
+        place = rl.own_place(schedule, grid, getattr(window, "roads", None), junctions,
+                             crash_centre(self.grid, None, self.initial))
+        if place is not None and place.get("spot"):
+            place = dict(place, label=f"its crash area on road P{place['road']}")
+        self._own_cache = (key, place)
+        return place
 
     def move_level(self):
         """Move the start, pickups, ramps and traffic waves to another junction or road spot, of this
@@ -807,9 +820,9 @@ class StartTab(CameraTools):
         if problem:
             self.window.status.set(problem)
             return
-        old = self._own_junction()
+        old = self._own_place()
         if old is None:
-            self.window.status.set("The level's own junction was not found on its track.")
+            self.window.status.set("The level's own place was not found on its track.")
             return
         if new_track is None and math.dist(old["centre"], target["centre"]) < 1.0:
             self.window.status.set("The level is already at that junction.")
@@ -838,7 +851,8 @@ class StartTab(CameraTools):
                     "The other tables of the event stay where they were (their purpose is unknown), so this is "
                     "experimental: play it."))
         choices = LevelDialog.ask(self.page, summary, {"vehicles": after, "pickups": len(plan.grid.pickups),
-                                                       "ramps": len(plan.grid.ramps)})
+                                                       "ramps": len(plan.grid.ramps)},
+                                  fitted=bool(getattr(plan.mover, "rails", None)))
         if choices is None:
             return
         plan, removed = self._cleared(plan, choices)

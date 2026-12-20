@@ -2,7 +2,9 @@
 
 Investigation started on 13/11/2026 and updated on 14/11/2026, for Burnout 3 USA
 on PCSX2 1.7.2521. In December 2026 the code gave the reason for the limit of 64 crashed
-vehicles: [the table of 64 crashed vehicles](#the-table-of-64-crashed-vehicles).
+vehicles ([the table](#the-table-of-64-crashed-vehicles)), the failure was watched in the
+running game, and an experimental patch now keeps the game going past that number
+([the patch](#the-patch-for-more-than-64-crashed-vehicles)).
 
 ## What the error says
 
@@ -36,7 +38,7 @@ separate observations of crash physics and rendering, with no instrumented captu
 yet of which resource ran out. Cabs, trailers, the player and other bodies are not
 assumed to use a single slot per visually counted vehicle.
 
-That range fits the [table of 64 crashed vehicles](#the-table-of-64-crashed-vehicles),
+That range comes from the [table of 64 crashed vehicles](#the-table-of-64-crashed-vehicles),
 which has no case for being full.
 
 The traffic pool is only part of the problem. The executable has separate
@@ -95,13 +97,76 @@ A truck with its trailer takes two records, one for the cab and one for the trai
 player's car takes none. The tables next to this one do handle being full: they use one of
 their entries again (`FUN_001b4530`, `FUN_001b86a0`).
 
-Not shown yet: the failure in the running game. No save state at hand holds crashed
-vehicles, so another system could still fail first at about the same number. Reading
-`0x64517C` and `0x645170` while a level with more than 64 crashed vehicles plays would
-settle it.
+The running game fails the same way (19/12/2026). Cross Traffic was given 97 vehicles, 48 of
+them trucks with trailers (145 records), and played three times in a hidden PCSX2 that read
+`0x64517C` and `0x645170` during the crash:
+
+- first run: at 66 crashed vehicles the number of player cars read 6,432,880, the number the
+  function had written on its own. The game stood still from then on (clock 14.23 s), and the
+  emulator could not write or load a save state any more;
+- second run: the emulator closed by itself right after 64 (clock 13.99 s);
+- third run, on the ISO with the patch below and the game's own instructions written back in
+  memory: the emulator closed by itself again, just after a reading of 60 (clock 13.92 s).
 
 Drawing has a limit of its own: `FUN_003078f0` draws at most 32 crashed and 32 other traffic
 vehicles at a time, which may be why vehicles disappear in a crowd (inferred).
+
+## The patch for more than 64 crashed vehicles
+
+Experimental (ASSUMPTION A-0006, `scripts/resources/crash_guard.py`). **Let more than 64
+vehicles crash**, in the editor's **Traffic waves** tab, adds a case for the full table to the
+game's executable. The table keeps its 64 records. When a vehicle crashes and none is free:
+
+1. The patch takes the wreck that is farthest from the new one and from the players' cars. It
+   never takes one of the eight newest wrecks, one that touches the new vehicle, or the one
+   that is blowing up at that moment.
+2. That wreck and the parts that came off it leave the road, in the steps the game itself
+   uses to give a record back (`FUN_001b7f30`, `FUN_001b4530`).
+3. Its money and the vehicle still count, for the score, the vehicles totaled and the wrecks
+   left until the Crashbreaker. They go to two words of the score object that nothing reads
+   and that the game clears when an event starts; three small changes make the game's own
+   sums take them in.
+4. The new vehicle takes the record.
+
+Until 64 vehicles have crashed, the game does what it always did.
+
+The routine is written over two functions of the network library that nothing in the game
+calls (`0x239BC8`), and the search for a free record jumps to it. In all it changes 1,279
+bytes of the executable. PCSX2 still recognises the game, so its patches and cheats apply,
+and the patch goes with the other two of the executable
+([moved levels](event-structure.md#a-crash-level-on-a-race-only-track-research-prototype),
+[goals above $999,999](native-crash-events.md#goals-above-999999)) in one ISO.
+
+Tested on 19/12/2026 in a hidden PCSX2 1.7.2521, with Cross Traffic's 97 vehicles above:
+
+| Test | Without the patch | With the patch |
+| --- | --- | --- |
+| The game's own functions, run outside the game with 250 vehicles (`scripts/editor/test_crash_guard.py`) | the 65th vehicle overwrites the number of player cars | never more than 64 records in use, 186 wrecks taken away, every vehicle and its money counted |
+| Single Event, one player | three runs, all failed at about 64 | three runs, all played to the results: 102, 101 and 99 vehicles crashed, for $2,281,502, $1,857,291 and $2,223,109 |
+| **Retry**, and a second crash | | 102 vehicles crashed |
+| World Tour, with goals of $2,000,000, $1,200,000 and $600,000 | | 99 vehicles crashed, $2,077,689 and the gold medal |
+| Team Crush, two players | | played to the results; the combined score is the sum of the two players' |
+| Double Impact, two players | | played to the results; each player's money adds up |
+| The replay, and another level right after | | as usual |
+
+In the first two of the three patched runs the patch was written into memory; in the rest it
+came from an ISO the editor built. The third run of each column started from the same save
+state and took the same road, so only the patch differs between them. None of the codes in
+the cheat files at hand (42 in the user's, 82 in PCSX2's widescreen one) writes where the
+patch does.
+
+What it does not do:
+
+- It does not raise the number of wrecks on the road at once, which stays at 64.
+- A wreck that is taken away disappears at once. It is the farthest one, but a player can
+  see it go when the wrecks are spread along the road.
+- The other limits stay: 254 traffic objects, 256 contacts in a step and the 32 + 32 vehicles
+  drawn at a time. Two of the patched runs reached 256 contacts and went on: the game leaves
+  out of that step the ones that do not fit.
+- The money of the wrecks taken away fits up to $16.7 million for each player.
+
+Still missing (the patch is NOT VALIDATED until then): a play test by the user and a real
+console. Only one crowded level was tried, and not in Party Crash.
 
 ## What experimental mode can unlock
 
@@ -125,19 +190,19 @@ an address outside the pool into a valid record.
 Creating more cars and raising the capacity of a crash are different tasks. Real
 capacity growth needs every consumer of each structure identified, storage and
 indices adjusted, and conversion, contacts, drawing and effects validated. This
-research did not implement that.
+research did not implement that. The patch above does not add records either: it uses the
+64 again.
 
 ## Validation still missing
 
-To isolate the lost physics, the next instrumented trial should keep a reference
-of the same event and raise density in steps, comparing scattered traffic,
+The freeze at 64 crashed vehicles is explained; the lost physics and the vehicles that
+disappear in a crowd are not. To isolate them, the next instrumented trial should keep a
+reference of the same event and raise density in steps, comparing scattered traffic,
 clustered vehicles without impact, and the crash. Counts of objects, pairs,
 converted bodies and collisions need to be observed before the failure. An assert
 without that capture does not prove which resource ran out.
 
-This pass read official sources and preserved static exports; two more functions
-were exported with Ghidra in read-only mode. No crash was triggered, no input was
-sent to the game and no private capture or decompiled code is distributed here.
+No private capture or decompiled code is distributed here.
 
 With [traffic waves](traffic-waves.md) the density of an event can now also be
 changed on the disc (more placed or timed vehicles per wave). The same limits

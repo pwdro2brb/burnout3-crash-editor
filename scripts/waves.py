@@ -24,7 +24,7 @@ from resources.crash_events import bgd_path, load_crash_events  # noqa: E402
 from resources.native_edit import export_resources  # noqa: E402
 from resources.native_iso import export_iso  # noqa: E402
 from resources.traffic_waves import (  # noqa: E402
-    density_warning, describe, read_waves, vehicle_total, waves_from_dict, waves_to_dict, write_waves,
+    crash_records, density_warning, describe, read_waves, vehicle_total, waves_from_dict, waves_to_dict, write_waves,
 )
 
 
@@ -62,7 +62,7 @@ def plan_build(game: Path, events, documents) -> dict:
         except ValueError as error:
             raise SystemExit(f"{source}: {error}") from error
         baseline = vehicle_total(read_waves(tracks[path][0], event.event_offset))
-        warning = density_warning(vehicle_total(schedule), baseline)
+        warning = density_warning(vehicle_total(schedule), baseline, records=crash_records(schedule))
         if warning:
             print(f"WARNING ({event.title.strip()}): {warning}")
     return {p.relative_to(game).as_posix(): (old, new) for p, (old, new) in tracks.items() if old != new}

@@ -290,9 +290,9 @@ def retarget_slot(stagehed: bytes, prgdata: bytes, old_pair: tuple[int, int], tr
 
 
 
-# The executable patch (ASSUMPTION A-0002, NOT VALIDATED: in PCSX2, in memory and then from the
-# editor's test ISO, it made Single Event > Crash load a moved level's new track; the other menus
-# that ask FUN_003e8fc0, such as the multiplayer Crash setup, were not run).
+# The executable patch (ASSUMPTION A-0002, confirmed in PCSX2: from the editor's test ISOs it made
+# Single Event > Crash, and Team Crush for the multiplayer Crash setup, load a moved level's new
+# track; Double Impact and Party Crash were not run with one).
 #
 # Single Event's Crash menu (FUN_003c9340), the multiplayer Crash setup (FUN_0030be20) and other
 # menus ask FUN_003e8fc0 for an event's track, and that function makes it out of the key's own

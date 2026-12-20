@@ -140,8 +140,8 @@ Click the **Models and goals** tab (black circle).
   large warning first; then each goal can go up to $9,999,999, and the export also changes
   the game's program so that the longer numbers fit on screen. The highest gold of the
   original levels is $850,000, so a level like this may be impossible to win: beat it
-  yourself before you share it. The bigger numbers were not seen in the game yet, so the
-  new ISO's name says NOT VALIDATED.
+  yourself before you share it. A very busy level can also freeze the game: see
+  [more than 64 crashed vehicles](#more-than-64-crashed-vehicles).
 
 ![The goals with the experimental mode on](images/guide/big-goals.png)
 
@@ -198,10 +198,10 @@ to another place, with its start, pickups, ramps, traffic, and intro and score c
 - **Vehicles and pickups**: they all go with the level. Tick the ones you would rather
   remove, to build the new place from zero.
 - **Cameras**: choose **Automatic** to let the editor lay both cameras along the car's
-  road, **The level's own camera paths** to take the original ones along (they were made
-  for the old place, so here they can go through buildings or the ground), or **I choose**
-  to draw where each camera flies. You can change this later in the [Cameras](#cameras)
-  page.
+  road, **The level's own camera paths** to take the original ones along (they follow the
+  road here as they did at the old place, but they can still go through a building), or
+  **I choose** to draw where each camera flies. You can change this later in the
+  [Cameras](#cameras) page.
 
 The editor tries to take all the vehicles of the Traffic waves tab and all the pickups to
 the new place, but it can't always fit everything perfectly: check them afterwards. That
@@ -213,6 +213,9 @@ that track's online race stage, so each track takes one moved level; the track's
 stay as they are, and trams go with the level. Only the offline single race on such a
 track was checked (see the
 [README](../README.md#make-a-new-version-of-a-crash-event)).
+
+Any moved level is for one player for now: in Team Crush and Double Impact the second car can
+start off the road or in front of the traffic.
 
 #### Cameras
 
@@ -237,8 +240,10 @@ and your points are kept. **Show on the map** shows or hides both paths.
   ahead: draw it through the crash area.
 - The intro keeps its time (9 to 18 seconds, depending on the level), so a longer path
   flies faster. The page warns when it flies faster than any of the game's own.
-- The map shows only the roads, so a camera can go through a building or a tree. Drawn
-  paths were not played yet: watch both cameras before you share the level.
+- The map shows only the roads, so a camera can go through a building or a tree. Keep the
+  points near the roads and not too high: the page warns about a point more than 40 units
+  from a road or more than 22 over it, because the edge of the map may show from there.
+  Watch both cameras in the game before you share the level.
 
 ### Build the ISO
 
@@ -267,8 +272,24 @@ traffic space under the waves list, the 12 model slots in Models and goals, and 
 pickups (20 per mode) and ramps (5) in Start and pickups.
 
 The game has a limit of its own in the crash: it has room for 64 crashed vehicles, and a
-truck with its trailer takes the room of two. When one more crashes, the game breaks. The
+truck with its trailer takes the room of two. When one more crashes, the game freezes. The
 editor warns about levels with that many vehicles, but it does not stop you.
+
+#### More than 64 crashed vehicles
+
+![The option for more than 64 crashed vehicles](images/guide/crash-guard.png)
+
+Tick **Experimental: let more than 64 vehicles crash** at the bottom of the **Traffic waves**
+tab (red circle), then build the ISO. When the game's 64 places are taken, the wreck that is
+farthest from the crash leaves the road and the new one takes its place. Its money still
+counts, and so does the vehicle.
+
+- The option changes the game's program, so it works for every level of that ISO. It can be
+  the only change: tick it and build the ISO, for example to add vehicles with the
+  [live editor](#live-editing-in-pcsx2) afterwards.
+- It does not give the game more power: with a lot of vehicles on the road it can still lose
+  physics or drawing.
+- The new ISO's name says NOT VALIDATED: the patch was tested in PCSX2 only.
 
 ## Live editing in PCSX2
 

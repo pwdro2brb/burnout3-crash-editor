@@ -57,10 +57,13 @@ appeared where and the exact moment the Crashbreaker unlocked were not recorded.
 
 ## Goals above $999,999
 
-Experimental, not played yet (ASSUMPTION A-0005). Tick **Experimental: allow goals above
-$999,999** in **Models and goals**; the editor asks first, with a large warning. The
-highest gold of the 100 original levels is $850,000 (T-boned), so a level with a higher one
-may be impossible to win.
+Experimental. Tick **Experimental: allow goals above $999,999** in **Models and goals**; the
+editor asks first, with a large warning. The highest gold of the 100 original levels is
+$850,000 (T-boned), so a level with a higher one may be impossible to win. The user played
+Trailer Trash with goals of $1,400,000, $850,000 and $550,000 and Cross Traffic with a gold of
+$9,999,999 (18/12/2026): both worked (ASSUMPTION A-0005). In the World Tour, Cross Traffic
+shows goals of $2,000,000, $1,200,000 and $600,000 right, and a crash of $2,077,689 earned
+the gold medal (19/12/2026, hidden PCSX2).
 
 The briefing before the round (`FUN_0039c570`) gives the text of each goal 10 characters,
 gold, silver and bronze one after the other. `$999,999` and its end mark need 9.
@@ -74,8 +77,13 @@ and for the languages that write `9,999,999 $`. A word of the file's unused head
 shares no byte with the one of a level moved to another track, so both fit in one ISO.
 
 The score needs no patch: the game compares it with the goals as whole numbers
-(`FUN_0014e7e0`, `FUN_00155a40`; read in Ghidra, not run). `scripts/resources/goal_text.py`
-has the details.
+(`FUN_0014e7e0`, `FUN_00155a40`, read in Ghidra; the gold medal above agrees).
+`scripts/resources/goal_text.py` has the details.
+
+A crash worth that much needs a lot of traffic, and the game freezes when more than 64
+vehicles have crashed. **Experimental: let more than 64 vehicles crash**, in **Traffic waves**,
+patches that too: see
+[the patch for more than 64 crashed vehicles](high-density-experiments.md#the-patch-for-more-than-64-crashed-vehicles).
 
 ## How the data were checked
 

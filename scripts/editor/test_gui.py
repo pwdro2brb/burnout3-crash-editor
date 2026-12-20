@@ -985,8 +985,8 @@ class ExperimentalPlacementTests(unittest.TestCase):
         self.assertIn('Queued: 13', summary)
         self.assertIn('Some vehicles are not ready.', summary)
         crowded = gui.capacity_summary({'vehicles': [{'type': 1}] * 64 + [{'type': 11}] * 5})
-        self.assertIn('64 vehicles', crowded)
-        self.assertIn('crashed in tests', crowded)
+        self.assertIn('64 vehicles (69 with the trailers)', crowded)
+        self.assertIn('freezes when one more crashes', crowded)
 
 
 class RouteAndSpeedTests(unittest.TestCase):

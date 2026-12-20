@@ -11,6 +11,7 @@ from resources import camera_paths as cam, track_transfer as tt
 from resources.crash_events import (
     CrashEvent, CRASHBREAKER_OFFSET, STAGE_KEYS, STAGE_STRIDE, THRESHOLDS_OFFSET, bgd_path, stagehed_path,
 )
+from resources.crash_guard import patch_crash_guard
 from resources.native_traffic import read_groups, reorder_groups
 from resources.goal_text import MAX_BIG_GOAL, MAX_GOAL, big_goals as needs_wide_text, patch_goal_text
 from resources.model_swap import add_models, replace_models
@@ -31,7 +32,7 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
                     expected_orders=None, crashbreaker_wrecks=None, waves=None, expected_waves=None,
                     model_swaps=None, model_additions=None, start_grid=None, start_grid_from=None,
                     expected_start_grid=None, camera_moves=(), camera_rail=None, camera_points=None, level=None,
-                    transfer=None, big_goals=False, current=None):
+                    transfer=None, big_goals=False, crash_guard=False, current=None):
     """Return relative path -> (source, replacement). Omitted fields retain each original value.
 
     ``waves`` is a WaveSchedule from resources.traffic_waves; ``expected_waves``
@@ -63,8 +64,12 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
     the goals as on the level's own track (``expected_waves`` is not checked).
 
     ``big_goals`` allows goals above MAX_GOAL, up to MAX_BIG_GOAL (experimental,
-    resources/goal_text.py, NOT VALIDATED): the executable then gets more room for the goals'
-    texts in the briefing (ASSUMPTION A-0005).
+    resources/goal_text.py): the executable then gets more room for the goals' texts in the
+    briefing (ASSUMPTION A-0005, confirmed by a play test).
+
+    ``crash_guard`` also patches the executable so that the game goes on when more than 64
+    vehicles crash (experimental, resources/crash_guard.py, ASSUMPTION A-0006, NOT VALIDATED).
+    It is the same patch for every level, and it can be the only change.
 
     ``current`` chains several events into one export: a dict of relative path ->
     bytes already edited by earlier calls. This call starts from those bytes,
@@ -157,19 +162,28 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
         except ValueError as exc:
             raise ValueError(f"{event.title.strip()}: {exc}") from exc
     executable = None
-    if thresholds is not None and needs_wide_text(thresholds):
-        # ASSUMPTION A-0005 (goal_text.py): the briefing then shows goals of seven digits right.
+    wide = thresholds is not None and needs_wide_text(thresholds)
+    if wide or crash_guard:
         try:
             original_executable = (Path(root) / tt.EXECUTABLE).read_bytes()
         except OSError as exc:
-            raise ValueError(f"Goals above {MAX_GOAL:,} also change the game's executable, and this folder has "
-                             f"no {tt.EXECUTABLE}.") from exc
-        executable = patch_goal_text((current or {}).get(tt.EXECUTABLE) or original_executable)
+            reasons = [f"goals above {MAX_GOAL:,}"] * wide + ["more than 64 crashed vehicles"] * bool(crash_guard)
+            raise ValueError(f"{' and '.join(reasons).capitalize()} also change the game's executable, and this "
+                             f"folder has no {tt.EXECUTABLE}.") from exc
+        executable = (current or {}).get(tt.EXECUTABLE) or original_executable
+        if wide:
+            # ASSUMPTION A-0005 (goal_text.py): the briefing then shows goals of seven digits right.
+            executable = patch_goal_text(executable)
+        if crash_guard:
+            # ASSUMPTION A-0006 (crash_guard.py): the game then goes on past 64 crashed vehicles.
+            executable = patch_crash_guard(executable)
     camera_originals = {rel: (Path(root) / rel).read_bytes() for rel in cameras}
     cameras_moved = any(data != (current or {}).get(rel, camera_originals[rel]) for rel, data in cameras.items())
-    if stage == edited_stage and track == edited_track and not cameras_moved and transfer is None:
+    guarded = crash_guard and executable != original_executable
+    if stage == edited_stage and track == edited_track and not cameras_moved and transfer is None and not guarded:
         raise ValueError("Change a model, a goal, the Crashbreaker count, a traffic wave or the start and "
-                         "pickups before exporting.")
+                         "pickups before exporting." + (" The game's program already lets more than 64 vehicles crash."
+                                                        if crash_guard else ""))
     if current is not None:
         current[stage_rel], current[track_rel] = edited_stage, edited_track
         current.update(cameras)

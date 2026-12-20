@@ -8,6 +8,12 @@ junction (turned with the approach road), and every traffic lane is moved onto t
 road that takes its place at the new junction, with the same distances to the
 junction, entry points, release times and lane speeds.
 
+The place a move takes to the chosen junction is the level's own (own_place): the junction or the
+spot of a road, ahead of the car, where its traffic and pickups meet. In 56 of the 100 original
+levels that is not the junction nearest the pickups; moved by that junction, Shut Up and Jump's
+queue of cars stood 700 units from the car instead of 220 (the user's play test), and twelve
+levels lost all their traffic wherever they went.
+
 Lanes with no such road are recreated on another one: a lane through the old junction
 goes onto the road through the new place that turns most like it (a road no lane uses
 yet first, never the car's own road), and a lane on a road away from the junction goes
@@ -36,6 +42,11 @@ as in every original event: the game streams the sections ahead of the car's and
 back. With the track's sections, only roads from which the junction and the pickups are ahead
 in section order, the drive to the junction goes through consecutive sections and, on a track
 that does not loop, all of it stays END_MARGIN sections from the end, are used.
+
+The cameras follow the car's road at the new place (camera_rail), or keep the level's own paths.
+Those are fitted to the new road (Mover.rails, camera_paths.move_camera): turned and shifted as
+one block, as before, they went through buildings and the ground (the user's play test of Marina
+Mayhem). A level whose car leaves its road before the junction has no such pair of roads.
 
 What stays where it was: the event block's other tables (+0x9C points, the 0x48-byte
 per-wave records, +0xAC) and resource 0's race gates at +0x1E0.
@@ -68,11 +79,18 @@ RAIL_STEP = 5.0         # units between the points of a camera rail
 RAIL_BEHIND = 40.0      # a camera rail starts this far behind the car's start
 RAIL_AHEAD = 150.0      # and ends this far past the junction
 RAIL_ONWARD = 60.0      # past the junction the rail needs at least this much road (the score camera looks 40 ahead)
+OWN_REACH = 400.0       # the level's own camera paths are fitted along the road from this far before the start to
+                        # this far past the junction
+LANES_APART = 13.0      # lanes side by side with at most this much between them are one street
 CEILING = 4.0           # a road at least this far over a rail point is a bridge the cameras must pass under
 JUNCTION_REACH = 45.0   # a road takes part in a junction when it passes this close to its centre
 APPROACH_REACH = 15.0   # the car can drive in on a road that passes this close to the centre
 ROLE_ANGLE = math.radians(35)  # a lane's new road must cross at about the same angle to the approach
 NEAR_START = 12.0       # no vehicle of a wave that starts with the event stands this close to the car's start
+ON_ROAD = 20.0          # a start this close to a road running its way is on that road
+TURNED_IN = 0.5         # a car that left its road comes in along a road within 60 degrees of the straight line
+PLACE_RADIUS = 300.0    # a level's own place lies within this of the middle of its crash area
+PLACE_AHEAD = 40.0      # and at least this far ahead of the car's start
 
 
 @dataclass
@@ -122,10 +140,14 @@ def _rotate(vector, angle):
 
 
 class Mover:
-    """Turn and move points from the old junction to the new one (seen from above)."""
+    """Turn and move points from the old junction to the new one (seen from above).
 
-    def __init__(self, old_centre, new_centre, angle):
-        self.old, self.new, self.angle = old_centre, new_centre, angle
+    ``rails``: the car's road at the old place and at the new one (camera_rail, then street_sides), along which
+    the level's own camera paths are fitted (camera_paths.move_camera); None when the car's way at the old place
+    is not one road."""
+
+    def __init__(self, old_centre, new_centre, angle, rails=None):
+        self.old, self.new, self.angle, self.rails = old_centre, new_centre, angle, rails
 
     def point(self, p):
         x, z = _rotate((p[0] - self.old[0], p[2] - self.old[2]), self.angle)
@@ -179,17 +201,133 @@ def nearest_road(roads, point, direction=None, *, exclude=()):
     return best
 
 
-def _lead(roads, grid, old_junction):
-    """How far the car drives from its start to the old junction, and the road's direction there."""
-    old_hit = nearest_road(roads, grid.position, (grid.at[0], grid.at[2]))
-    if old_hit is None:
-        raise ValueError("The car's start is not on a known road.")
-    old_path, start_distance, _ = old_hit
-    old_cross = project(old_path, old_junction["centre"])
-    lead = old_cross[0] - start_distance       # how far the car drives to reach the junction
-    if lead <= 0:
-        lead = math.dist(grid.position, old_junction["centre"])
-    return lead, direction_at(old_path, old_cross[0])
+def _first_pass(path, start, point):
+    """(distance, gap) where ``path`` first passes within JUNCTION_REACH of ``point`` after its distance
+    ``start`` (a race route can pass a place more than once), or its nearest point after ``start``."""
+    centers, distances = _geometry(path)
+    best = None
+    for k in range(len(centers) - 1):
+        length = distances[k + 1] - distances[k]
+        if distances[k + 1] <= start or length <= 0.0:
+            continue
+        a, b = centers[k], centers[k + 1]
+        dx, dz = b[0] - a[0], b[2] - a[2]
+        length2 = dx * dx + dz * dz
+        if length2 <= 1e-12:
+            continue
+        t = ((point[0] - a[0]) * dx + (point[2] - a[2]) * dz) / length2
+        t = max(0.0, (start - distances[k]) / length, min(1.0, t))
+        gap = math.hypot(a[0] + t * dx - point[0], a[2] + t * dz - point[2])
+        if best is not None and best[1] <= JUNCTION_REACH < gap:
+            break
+        if best is None or gap < best[1]:
+            best = (distances[k] + t * length, gap)
+    return best
+
+
+def _car_roads(roads, grid):
+    """(gap, path, distance) of every road the car's start is on: within ON_ROAD of it and running its way."""
+    result = []
+    for path in roads["paths"]:
+        hit = project(path, grid.position)
+        if hit is not None and hit[1] <= ON_ROAD and hit[2][0] * grid.at[0] + hit[2][1] * grid.at[2] >= MATCH_COS:
+            result.append((hit[1], path, hit[0]))
+    return result
+
+
+def _along(car_roads, point):
+    """(path, distance at the start, distance at ``point``) of the one of ``car_roads`` that passes ``point``
+    ahead of the start, or None."""
+    best = None
+    for gap, path, at in car_roads:
+        there = _first_pass(path, at, point)
+        if (there is not None and there[1] <= JUNCTION_REACH and there[0] > at
+                and (best is None or gap + there[1] < best[0])):
+            best = (gap + there[1], path, at, there[0])
+    return best[1:] if best is not None else None
+
+
+def _drive(roads, grid, place):
+    """(how far the car drives from its start to ``place``, the direction it comes in).
+
+    Along the road it starts on, when that road passes the place ahead of it. Otherwise the car turns on
+    its way, or the level starts off the roads (a car park, a jump over a wall): the distance is then the
+    straight one, and the car comes in along the road there that runs most like the straight line, or along
+    that line when every road there runs across it (a car that jumps onto a highway)."""
+    start, centre = grid.position, place["centre"]
+    drive = _along(_car_roads(roads, grid), centre)
+    if drive is not None:
+        path, at, cross = drive
+        return cross - at, direction_at(path, cross)
+    dx, dz = centre[0] - start[0], centre[2] - start[2]
+    straight = math.hypot(dx, dz)
+    if straight < 1e-6:
+        return 0.0, (grid.at[0], grid.at[2])
+    way = (dx / straight, dz / straight)
+    cos, direction = TURNED_IN, way
+    for path in roads["paths"]:
+        hit = project(path, centre)
+        if hit is None or hit[1] > JUNCTION_REACH:
+            continue
+        along = hit[2][0] * way[0] + hit[2][1] * way[1]
+        if abs(along) > cos:
+            cos, direction = abs(along), tuple(math.copysign(1.0, along) * d for d in hit[2])
+    return straight, direction
+
+
+def own_place(schedule, grid, roads, junctions, centre):
+    """The place a level is built around, which a move takes to the chosen one: a junction of ``junctions``
+    (find_junctions of its track) or the spot of a road (road_spot). None when there is neither.
+
+    ``centre`` is the middle of its pickups. Many levels are not built around the junction nearest to it: the
+    car starts past that junction and crashes on the road after it (Shut Up and Jump), turns into a highway or
+    jumps onto one. Moved by that junction, their traffic ended up hundreds of units from the car, or left out.
+    The place must be ahead of the car, and is the one that best joins the level's parts: the share of its
+    vehicles whose lanes pass there counts most, then how near the middle of the pickups and the nearest of
+    them are. Junctions go before road spots, since a level is mostly moved to a junction, and places on the
+    car's own road and near its start before others: more junctions have a road long enough for the drive."""
+    flat = lambda a, b: math.hypot(a[0] - b[0], a[2] - b[2])  # noqa: E731
+    nearest = min(junctions, key=lambda j: math.dist(j["centre"], centre)) if junctions else None
+    crash = nearest_road(roads, centre) if (roads or {}).get("paths") else None
+    if crash is None:
+        return nearest
+    paths = {p["id"]: p for p in roads["paths"]}
+    busy = collections.Counter()
+    for wave in schedule.waves if schedule is not None else ():
+        for lane in wave.lanes:
+            busy[schedule.lane_path(lane)] += len(lane.vehicles)
+    total = sum(busy.values())
+    spots = [point_at_distance(crash[0], crash[1])]   # on the road nearest the middle, then on each lane's road
+    for road in sorted(busy.keys() & paths.keys()):
+        hit = project(paths[road], centre)
+        spot = point_at_distance(paths[road], hit[0]) if hit is not None else None
+        if spot is not None and all(flat(spot, other) > 2.0 for other in spots):
+            spots.append(spot)
+    car_roads = _car_roads(roads, grid)
+    pickups = [p.position for p in grid.pickups] or [centre]
+    best = None
+    for place in [*junctions, *spots]:
+        junction = isinstance(place, dict)
+        at = place["centre"] if junction else place
+        if flat(at, centre) > PLACE_RADIUS:
+            continue
+        drive = _along(car_roads, at)
+        lead = drive[2] - drive[1] if drive is not None else flat(at, grid.position)
+        ahead = (at[0] - grid.position[0]) * grid.at[0] + (at[2] - grid.position[2]) * grid.at[2] > 0.0
+        if lead < PLACE_AHEAD or not (drive is not None or ahead):
+            continue
+        passing = 0
+        for road in busy.keys() & paths.keys():
+            hit = project(paths[road], at)
+            passing += busy[road] if hit is not None and hit[1] <= JUNCTION_REACH else 0
+        near = sorted(flat(p, at) for p in pickups)[:3]
+        score = ((passing / total if total else 0.0) - flat(at, centre) / 450.0 - sum(near) / len(near) / 300.0
+                 - lead / 2500.0 + (0.2 if junction else 0.0) + (0.05 if drive is not None else 0.0))
+        if best is None or score > best[0] + 1e-9:
+            best = (score, place)
+    if best is None:
+        return nearest or road_spot(roads, centre)
+    return best[1] if isinstance(best[1], dict) else road_spot(roads, best[1])
 
 
 def _mover(option, old_dir, old_junction, new_junction):
@@ -256,7 +394,7 @@ def entry_roads(grid, roads, old_junction, new_junction, sections=None, *, new_r
     track_walls.read_walls of the track ``new_junction`` is on).
     ``new_roads`` are the roads of another track that ``new_junction`` and ``sections`` belong to.
     """
-    lead, old_dir = _lead(roads, grid, old_junction)
+    lead, old_dir = _drive(roads, grid, old_junction)
     result = []
     for option in approaches(new_roads or roads, new_junction):
         if option[1] - lead > 5.0:
@@ -324,19 +462,56 @@ def _clearances(roads, points, cell=20.0):
     return tuple(result)
 
 
-def camera_rail(roads, path, start, cross, junction, direction):
+def street_sides(roads, points, reach=40.0):
+    """For each of ``points`` of a rail (camera_rail), the offsets (lowest, highest) of the outermost lanes of
+    its street: the lanes side by side with it, either way, at about its height. An offset is positive on the
+    side a turn from +x to +z goes to, seen along the rail; the rail's own lane is at 0."""
+    cells = collections.defaultdict(list)
+    for path in roads["paths"]:
+        centers = path.get("control_centers") or []
+        for a, b in zip(centers, centers[1:]):
+            for cx in range(int(min(a[0], b[0]) // reach), int(max(a[0], b[0]) // reach) + 1):
+                for cz in range(int(min(a[2], b[2]) // reach), int(max(a[2], b[2]) // reach) + 1):
+                    cells[(cx, cz)].append((a, b))
+    result = []
+    for k, p in enumerate(points):
+        before, after = points[max(k - 1, 0)], points[min(k + 1, len(points) - 1)]
+        dx, dz = after[0] - before[0], after[2] - before[2]
+        length = math.hypot(dx, dz) or 1.0
+        dx, dz = dx / length, dz / length
+        offsets = set()
+        cx, cz = int(p[0] // reach), int(p[2] // reach)
+        for a, b in (pair for i in (-1, 0, 1) for j in (-1, 0, 1) for pair in cells.get((cx + i, cz + j), ())):
+            ex, ez = b[0] - a[0], b[2] - a[2]
+            length2 = ex * ex + ez * ez
+            if length2 <= 1e-12 or abs(ex * dx + ez * dz) < 0.9 * math.sqrt(length2):
+                continue
+            t = max(0.0, min(1.0, ((p[0] - a[0]) * ex + (p[2] - a[2]) * ez) / length2))
+            x, z = a[0] + t * ex - p[0], a[2] + t * ez - p[2]
+            if abs(x * dx + z * dz) <= RAIL_STEP / 2 and abs(a[1] + t * (b[1] - a[1]) - p[1]) < CEILING:
+                offsets.add(z * dx - x * dz)
+        low = high = 0.0
+        for offset in sorted(o for o in offsets if o > 0.0):
+            high = offset if offset - high <= LANES_APART else high
+        for offset in sorted((o for o in offsets if o < 0.0), reverse=True):
+            low = offset if low - offset <= LANES_APART else low
+        result.append((low, high))
+    return tuple(result)
+
+
+def camera_rail(roads, path, start, cross, junction, direction, behind=RAIL_BEHIND, ahead=RAIL_AHEAD):
     """The road the intro and score cameras follow at a level's place: (points, start, junction, clearances).
 
     ``points`` are road centre points every RAIL_STEP units along the car's road ``path``, from
-    RAIL_BEHIND units before the car's start (``start``, a distance along ``path``) to RAIL_AHEAD
+    ``behind`` units before the car's start (``start``, a distance along ``path``) to ``ahead``
     units past ``junction`` (whose distance along ``path`` is ``cross``); ``start`` and ``junction``
     in the result are their distances along the rail (horizontal). Where the car's road ends less
     than RAIL_ONWARD units past the junction, the rail turns there onto the road out of the junction
     that keeps closest to ``direction`` (the car's heading at the junction), if one turns less than
     about 120 degrees. ``clearances`` (_clearances) say where a bridge passes over the rail.
     """
-    end = min(_length(path), cross + RAIL_AHEAD)
-    first = max(0.0, start - RAIL_BEHIND)
+    end = min(_length(path), cross + ahead)
+    first = max(0.0, start - behind)
     marks = (start, cross, end)
     steps = (first + RAIL_STEP * k for k in range(int((end - first) // RAIL_STEP) + 1))
     distances = sorted({*(d for d in steps if all(abs(d - m) > 1e-6 for m in marks)), *marks})
@@ -354,7 +529,7 @@ def camera_rail(roads, path, start, cross, junction, direction):
         if best is not None:
             _, other, at, sign, room = best
             points = points[:marks[1] + 1]
-            steps = int(min(room, RAIL_AHEAD) // RAIL_STEP)
+            steps = int(min(room, ahead) // RAIL_STEP)
             points += [tuple(point_at_distance(other, at + sign * RAIL_STEP * k)) for k in range(2, steps + 1)]
     along_rail = [0.0]
     for a, b in zip(points, points[1:]):
@@ -387,7 +562,7 @@ def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, s
     paths = {p["id"]: p for p in roads["paths"]}
     target_roads = new_roads or roads
     new_paths = {p["id"]: p for p in target_roads["paths"]}
-    lead, old_dir = _lead(roads, grid, old_junction)
+    lead, old_dir = _drive(roads, grid, old_junction)
     options = approaches(target_roads, new_junction)
     if approach is not None:
         options = [o for o in options if o[0]["id"] == approach]
@@ -680,4 +855,10 @@ def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, s
         notes.append(f"{blocking} vehicle{'s' if blocking > 1 else ''} would stand within {NEAR_START:.0f} units of "
                      "the car's start and " + ("were" if blocking > 1 else "was") + " left out.")
     rail = camera_rail(target_roads, path, cross - lead, cross, new_junction, new_dir)
+    own = _along(_car_roads(roads, grid), old_junction["centre"])
+    if own is not None:
+        mover.rails = tuple(
+            (*(found := camera_rail(there, *drive, junction, way, OWN_REACH, OWN_REACH)), street_sides(there, found[0]))
+            for there, drive, junction, way in ((roads, own, old_junction, old_dir),
+                                                (target_roads, (path, cross - lead, cross), new_junction, new_dir)))
     return Plan(new_schedule_out, new_grid, lane_map, dropped, notes, mover, rail)

@@ -46,10 +46,15 @@ The GitHub issues hold the completion criteria and results as the research advan
    The earlier "map glitch" was only the copied start and pickups (U-0005 closed).
    The level's intro and score cameras (`DATA/INTRO.KFS`, `DATA/AFTER.KFS`) now move with
    it too; before, they stayed at the old place. The author chooses how they go: along the
-   car's road, by the level's own paths, or through points drawn on the map
-   ([event cameras](event-cameras.md#choosing-how-the-cameras-go)). The move can also leave
-   the level's vehicles, pickups and ramps behind, to build the place from zero. Drawn
-   cameras were not played yet.
+   car's road, by the level's own paths fitted to that road, or through points drawn on the
+   map ([event cameras](event-cameras.md#choosing-how-the-cameras-go)). The move can also
+   leave the level's vehicles, pickups and ramps behind, to build the place from zero.
+   The user played these choices on 18/12/2026: the level built from zero and the fixes of
+   the mega test worked; one level's cars stood far from the player and two cameras went
+   where they should not. Since then a level moves by
+   [the place it is built around](event-structure.md#the-place-a-level-is-built-around),
+   its own camera paths follow the road, and the Cameras page warns about points far from
+   the roads.
 3. **Crash on a track without Crash events** (M and P tracks): works in the emulator as
    a research prototype (`scripts/resources/track_transfer.py`, U-0006 answered). The
    level takes the place of the track's online race stage, with a Crash traffic block
@@ -62,8 +67,10 @@ The GitHub issues hold the completion criteria and results as the research advan
    The editor offers it as an experiment (NOT VALIDATED, A-0001): the **Track** list of
    **Move level** has the 33 tracks whose online race stage can take a level, with or
    without levels of their own, one moved level per track, trams included. Next: the
-   multiplayer Crash setup, the World Tour and the other offline modes on such a track
-   (U-0010).
+   second player's start, which a move can leave off the road
+   ([event structure](event-structure.md#the-second-players-start-in-a-moved-level)), and the
+   other offline modes on such a track (U-0010). The World Tour and Team Crush load a moved
+   level on its new track (19/12/2026).
 4. **Resource 0 race gates** (`+0x1E0`, `+0x220`): the second pair uses the model
    `finish` and shows on a race's last lap; check whether either pair matters in a Crash.
 5. **Results tally camera**: needs savestates taken during the tally.
@@ -142,15 +149,18 @@ and a bigger car that does not, to compare the traffic objects' damage and state
   (`FUN_001b41d0`) does not check that one is free: the 65th overwrites the number of
   player cars, which fits the user's count of the game crashing at 64
   ([the table of 64 crashed vehicles](high-density-experiments.md#the-table-of-64-crashed-vehicles)).
-  Raising the limit would mean patching the executable to move that table to free memory
-  and fix every access to it: possible in principle, large and risky, not started. A
-  smaller patch could use an old record again when the table is full, as the tables next
-  to it do, so that the game goes on: not started either.
+  An experimental patch keeps the game alive past that number: when the table is full, the
+  wreck farthest from the crash leaves the road, its money still counts and the new one takes
+  its record
+  ([the patch](high-density-experiments.md#the-patch-for-more-than-64-crashed-vehicles)).
+  Raising the limit itself would mean moving that table to free memory and fixing every
+  access to it: possible in principle, large and risky, not started.
 - **The editors** do not cap the number of vehicles. They warn instead: above 50
   vehicles the game does not work properly (lost physics or rendering), and it has room
-  for 64 crashed ones. The Traffic waves tab and `scripts/waves.py` count the vehicles
-  an event can put on the road and warn only when an edit goes beyond 50 and beyond the
-  original event (four original events already schedule 51 to 56 over the whole event).
+  for 64 crashed ones, trailers included. The Traffic waves tab and `scripts/waves.py`
+  count the vehicles an event can put on the road and warn only when an edit puts more
+  there than the original event (four original events already schedule 51 to 56 over the
+  whole event).
   The live editor warns from the number of vehicles present.
 - **The event block.** What does limit wave edits is the free space inside the
   event block (fixed by the sector layout of the track file). Growing a block means
@@ -165,8 +175,8 @@ and a bigger car that does not, to compare the traffic objects' damage and state
   for 38 or more extra vehicles; eleven have room for fewer than ten.
 - **Density and physics.** Record separately the vehicles present, the concentration at
   the junction and the vehicles converted for the crash. The failures seen with about
-  61–65 involved fit the table of 64 crashed vehicles; watching it overflow in the running
-  game is still missing.
+  61–65 involved come from the table of 64 crashed vehicles: it was watched overflowing in
+  the running game, and with the experimental patch the crash goes on (19/12/2026).
   [High-density experiments](high-density-experiments.md)
 - **Disc load path.** The release rule was confirmed on a savestate's RAM; the play test
   of the exported ISO closes the loop through the disc.

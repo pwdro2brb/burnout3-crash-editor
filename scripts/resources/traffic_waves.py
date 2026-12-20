@@ -559,10 +559,9 @@ def write_waves(bgd: bytes, event_offset: int, schedule: WaveSchedule) -> bytes:
         empty_target = old_sets  # any in-block offset is valid for an empty array
         for number, wave in enumerate(schedule.waves):
             base = sets + number * WAVE_SIZE
-            if number < len(original.waves):
-                if base != old_sets + number * WAVE_SIZE:
-                    data[base:base + WAVE_SIZE] = block.data[old_sets + number * WAVE_SIZE:
-                                                              old_sets + (number + 1) * WAVE_SIZE]
+            if number < len(original.waves):     # (also when the new table starts where the old one did: cleared above)
+                data[base:base + WAVE_SIZE] = block.data[old_sets + number * WAVE_SIZE:
+                                                          old_sets + (number + 1) * WAVE_SIZE]
             else:
                 # A new wave only schedules vehicles: every other table is empty.
                 fresh = bytearray(template)
@@ -624,27 +623,37 @@ def _normalised(wave: TrafficWave) -> TrafficWave:
 
 # Vehicle counts reported by the user's play tests. The editors warn; they never block.
 DENSITY_WARNING = 50   # above this the game does not work properly (lost physics or rendering)
-# Around this many crashed vehicles the game crashed. It keeps 64 records for them (a truck with a
-# trailer takes two) and FUN_001b41d0 does not check that one is free (docs/high-density-experiments.md).
+# The game keeps 64 records for crashed vehicles (a truck with a trailer takes two), and FUN_001b41d0 does not check
+# that one is free: the game freezes at the 65th, unless the export patches it (resources/crash_guard.py).
 DENSITY_CRASH = 64
 
 
-def density_warning(vehicles: int, original: int | None = None) -> str:
-    """Warning text for a number of vehicles; empty up to DENSITY_WARNING.
+def density_warning(vehicles: int, original: int | None = None, *, records: int | None = None,
+                    guarded: bool = False) -> str:
+    """Warning text for a number of vehicles; empty up to DENSITY_WARNING vehicles and DENSITY_CRASH records.
 
     With ``original`` (the unedited event's count) nothing is reported unless the
     edit goes beyond it: four original events already schedule 51 to 56 vehicles
     over the whole event, and vehicles that drive away are removed by the game.
+    ``records`` is crash_records (by default the vehicles, as if none had a trailer);
+    ``guarded``: the export lets more than DENSITY_CRASH of them crash.
     """
-    if type(vehicles) is not int or vehicles <= DENSITY_WARNING:
+    if type(vehicles) is not int:
+        return ""
+    records = vehicles if type(records) is not int else max(records, vehicles)
+    if vehicles <= DENSITY_WARNING and records <= DENSITY_CRASH:
         return ""
     if type(original) is int and vehicles <= original:
         return ""
-    if vehicles >= DENSITY_CRASH:
-        return (f"{vehicles} vehicles: the game has room for {DENSITY_CRASH} crashed ones (a truck with its trailer "
-                f"takes two) and crashed in tests past that. Above {DENSITY_WARNING} it does not work properly.")
-    return (f"{vehicles} vehicles: above {DENSITY_WARNING} the game does not work properly "
-            "(lost physics or rendering).")
+    count = f"{vehicles} vehicles" + (f" ({records} with the trailers)" if records > vehicles else "")
+    improper = (f"above {DENSITY_WARNING} the game does not work properly (lost physics or rendering)"
+                if vehicles > DENSITY_WARNING else "")
+    if records <= DENSITY_CRASH or (guarded and improper):
+        return f"{count}: {improper}."
+    if guarded:
+        return ""
+    return (f"{count}: the game has room for {DENSITY_CRASH} crashed ones, trailers included, and freezes when one "
+            "more crashes." + (f" {improper[0].upper()}{improper[1:]}." if improper else ""))
 
 
 def without_traffic(schedule: WaveSchedule) -> WaveSchedule:
@@ -653,22 +662,32 @@ def without_traffic(schedule: WaveSchedule) -> WaveSchedule:
     return replace(schedule, waves=tuple(replace(wave, lanes=()) for wave in schedule.waves))
 
 
-def vehicle_total(schedule: WaveSchedule) -> int:
-    """Vehicles the schedule can put on the road during the event (a truck with its trailer counts once).
-
-    Timed vehicles of a lane that a later wave replaces before their time never
-    enter and are not counted. Vehicles that drive out of the area are not
-    subtracted, so this is an upper bound of what can be on the road at once.
-    """
-    total = 0
+def _on_road(schedule: WaveSchedule):
+    """The vehicles the schedule can put on the road during the event: timed vehicles of a lane that a
+    later wave replaces before their time never enter."""
     waves = schedule.waves
     for number, wave in enumerate(waves):
         for lane in wave.lanes:
             slot = (lane.source, lane.slot)
             cutoff = next((later.start for later in waves[number + 1:]
                            if any((l.source, l.slot) == slot for l in later.lanes)), math.inf)
-            total += lane.initial + sum(1 for v in lane.vehicles[lane.initial:] if v.time < cutoff)
-    return total
+            yield from lane.vehicles[:lane.initial]
+            yield from (v for v in lane.vehicles[lane.initial:] if v.time < cutoff)
+
+
+def vehicle_total(schedule: WaveSchedule) -> int:
+    """Vehicles the schedule can put on the road during the event (a truck with its trailer counts once).
+
+    Vehicles that drive out of the area are not subtracted, so this is an upper
+    bound of what can be on the road at once.
+    """
+    return sum(1 for _vehicle in _on_road(schedule))
+
+
+def crash_records(schedule: WaveSchedule) -> int:
+    """How many of the game's records for crashed vehicles (DENSITY_CRASH) those vehicles take if all of
+    them crash: a truck with its trailer takes two."""
+    return sum(2 if vehicle.trailer is not None else 1 for vehicle in _on_road(schedule))
 
 
 def describe(schedule: WaveSchedule) -> list[str]:

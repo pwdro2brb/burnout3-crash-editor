@@ -43,7 +43,7 @@ class NativeEventGuiTests(unittest.TestCase):
         self.catalog = self.replace(ui, "load_crash_events", return_value=(self.b, self.a))
         self.groups = self.replace(ui, "read_groups", return_value=GROUPS)
         self.replace(ui, "read_roads", return_value={
-            "path_count": 1, "paths": [{"center": [[0, 0, 0], [20, 0, 12]]}]})
+            "path_count": 1, "paths": [{"id": 0, "center": [[0, 0, 0], [20, 0, 12]]}]})
         self.error = self.replace(ui.messagebox, "showerror")
         self.info = self.replace(ui.messagebox, "showinfo")
         self.confirm = self.replace(ui.messagebox, "askyesno", return_value=False)
@@ -126,7 +126,7 @@ class NativeEventGuiTests(unittest.TestCase):
         window.big_goals.set(True)
         window.big_goals_toggled()
         self.assertIn("EXPERIMENTAL", ask.call_args.args[1])
-        self.assertIn("NOT play-tested", ask.call_args.args[2])
+        self.assertIn("IMPOSSIBLE to win", ask.call_args.args[2])
         self.assertEqual(window.big_goal_banner.winfo_manager(), "grid")
         self.assertIn("EXPERIMENTAL MODE ON", window.big_goal_note.get())
         self.assertEqual(window.goal_note.get(), "")
@@ -134,8 +134,7 @@ class NativeEventGuiTests(unittest.TestCase):
         name = self.replace(ui.filedialog, "asksaveasfilename", return_value="")
         self.replace(ui.filedialog, "askopenfilename", return_value=str(self.game / "source.iso"))
         window.export(True)
-        self.assertEqual(name.call_args.kwargs["initialfile"],
-                         "Grand Slam - goals above 999999 (NOT VALIDATED) - edited.iso")
+        self.assertEqual(name.call_args.kwargs["initialfile"], "Grand Slam - edited.iso")
         window.fields[0].insert("end", "0")              # 14,000,000
         window.goals_changed()
         self.assertIn("at most 9,999,999", window.goal_note.get())
@@ -143,6 +142,67 @@ class NativeEventGuiTests(unittest.TestCase):
         window.big_goals_toggled()                       # turning it off does not ask
         self.assertEqual(ask.call_count, 2)
         self.assertEqual(window.big_goal_banner.winfo_manager(), "")
+
+    def test_more_than_64_crashed_vehicles_can_be_the_only_change_of_an_iso(self):
+        window = self.window
+        name = self.replace(ui.filedialog, "asksaveasfilename", return_value=str(self.game / "dest.iso"))
+        self.replace(ui.filedialog, "askopenfilename", return_value=str(self.game / "source.iso"))
+        self.assertFalse(window.crash_guard.get())
+        window.export(True)
+        self.assertIn("Change a model", window.status.get())
+        self.assertEqual(window.guard_note.winfo_manager(), "")
+        window.guard_button.invoke()
+        self.assertTrue(window.crash_guard.get())
+        self.assertEqual(window.guard_note.winfo_manager(), "grid")
+        self.assertIn("NOT VALIDATED", window.guard_note.cget("text"))
+        prepared = self.replace(ui, "prepare_changes", return_value={"SLUS_210.50": (b"old", b"new")})
+        self.replace(ui, "export_iso")
+        window.export(True)
+        self.finish_job()
+        prepared.assert_called_once_with(self.game, self.a, GROUPS, None, expected_orders=GROUPS, crash_guard=True)
+        self.assertEqual(name.call_args.kwargs["initialfile"],
+                         "Burnout 3 - over 64 crashed vehicles (NOT VALIDATED) - edited.iso")
+        self.assertIn("More than 64 crashed vehicles · verified copy", window.status.get())
+        self.swap_first_group()                          # with an edit, it goes along
+        window.export(True)
+        self.finish_job()
+        self.assertEqual(prepared.call_args.kwargs, {"expected_orders": GROUPS, "crashbreaker_wrecks": None,
+                                                     "crash_guard": True})
+        self.assertEqual(name.call_args.kwargs["initialfile"],
+                         "Grand Slam - over 64 crashed vehicles (NOT VALIDATED) - edited.iso")
+        window.guard_button.invoke()
+        self.assertEqual(window.guard_note.winfo_manager(), "")
+
+    def test_the_patch_for_more_crashed_vehicles_goes_with_every_event_of_an_export(self):
+        window = self.window
+        self.swap_first_group()
+        window.focus_event(self.b.key)
+        self.swap_first_group()
+        window.guard_button.invoke()
+        many = self.replace(ui, "prepare_many", return_value={"DATA/STAGEHED.BIN": (b"old", b"new")})
+        self.replace(ui, "export_resources", return_value=self.game / "result")
+        self.replace(ui.filedialog, "askdirectory", return_value=str(self.game))
+        self.confirm.return_value = True
+        window.export(False)
+        self.finish_job()
+        self.assertEqual([options["crash_guard"] for _e, _o, _g, options in many.call_args.args[1]], [True, True])
+
+    def test_a_game_that_has_the_patch_for_more_crashed_vehicles_shows_it(self):
+        window = self.window
+        (self.game / ui.EXECUTABLE).write_bytes(b"the game's program")
+        has = self.replace(ui, "has_crash_guard", return_value=True)
+        window.open_game(self.game)
+        self.finish_job()
+        has.assert_called_once_with(b"the game's program")
+        self.assertTrue(window.crash_guard.get())
+        self.assertTrue(window.guard_button.instate(["disabled"]))
+        self.assertIn("already has the patch", window.guard_note.cget("text"))
+        has.return_value = False                         # another game: off again
+        window.open_game(self.game)
+        self.finish_job()
+        self.assertFalse(window.crash_guard.get())
+        self.assertTrue(window.guard_button.instate(["!disabled"]))
+        self.assertNotIn("already has", window.guard_note.cget("text"))
 
     def test_the_big_warning_gives_the_answer_of_its_buttons(self):
         for button, answer in (("accept_button", True), ("refuse_button", False)):
@@ -450,13 +510,13 @@ class StartTabTests(NativeEventGuiTests):
                 patch.object(start_tab.LevelDialog, "ask", return_value=start_tab.LevelChoices()):
             tab.junction.set("J1")
             tab.move_level()
-            with patch.object(tab, "_own_junction", return_value=there):
+            with patch.object(tab, "_own_place", return_value=there):
                 tab.junction.set("J2")
                 tab.move_level()
         # The waves from before the first move; the cameras follow the road of the last one.
         moved = start_tab.LevelMove("J2", (first, second), before, rails[1], place=far)
         self.assertEqual(tab.moved, moved)
-        self.assertIs(tab._own_junction(), far)    # the next move starts from where this one left the level
+        self.assertIs(tab._own_place(), far)    # the next move starts from where this one left the level
         key = window.event.key
         options = window._export_plan(window.event, window.get_draft(), window.initial)[2]
         self.assertEqual(options["camera_rail"], rails[1])
@@ -504,7 +564,7 @@ class StartTabTests(NativeEventGuiTests):
         plan = relocate.Plan(Mock(name="new waves", waves=()), self.grid, {}, [], [], relocate.Mover(
             here["centre"], spot["centre"], 0.0), ((), 0.0, 0.0))
         with patch.object(window, "commit_schedule", return_value=True), \
-                patch.object(tab, "_own_junction", return_value=here), \
+                patch.object(tab, "_own_place", return_value=here), \
                 patch.object(start_tab.rl, "relocate", return_value=plan) as moved, \
                 patch.object(start_tab.LevelDialog, "ask", return_value=start_tab.LevelChoices()) as ask:
             tab.move_level()
@@ -539,7 +599,7 @@ class StartTabTests(NativeEventGuiTests):
 
         with patch.object(tt, "staged_track", return_value=(b"staged track", host)) as staged, \
                 patch.object(start_tab, "read_waves", return_value=holder), \
-                patch.object(tab, "_own_junction", return_value=here), \
+                patch.object(tab, "_own_place", return_value=here), \
                 patch.object(window, "commit_schedule", side_effect=commit), \
                 patch.object(start_tab.rl, "relocate", return_value=plan) as moved, \
                 patch.object(start_tab.LevelDialog, "ask", return_value=start_tab.LevelChoices()) as ask:
@@ -604,7 +664,7 @@ class StartTabTests(NativeEventGuiTests):
                              ((), 0.0, 0.0))
         with patch.object(tt, "staged_track", return_value=(b"staged track", tt.Host(1, 0x1000, 0x4800, 0x1800))), \
                 patch.object(start_tab, "read_waves", return_value=window.schedule), \
-                patch.object(tab, "_own_junction", return_value=here), \
+                patch.object(tab, "_own_place", return_value=here), \
                 patch.object(window, "commit_schedule", return_value=True), \
                 patch.object(start_tab.rl, "relocate", return_value=plan) as moved, \
                 patch.object(start_tab.LevelDialog, "ask", return_value=start_tab.LevelChoices()):
@@ -706,8 +766,9 @@ class StartTabTests(NativeEventGuiTests):
         self.window.status.set(message)
         return True
 
-    def move(self, choices, rail=True):
-        """Move the open level to J1 with ``choices`` as the answer to the dialog; returns the plan."""
+    def move(self, choices, rail=True, rails=None):
+        """Move the open level to J1 with ``choices`` as the answer to the dialog; returns the plan. ``rails``:
+        the car's road at both places (relocate.Mover), for the level's own camera paths."""
         from editor import start_tab
         from resources import relocate
         here = {"centre": (110.0, 3.8, 30.0), "paths": [0, 1], "used_by": ["x"], "nearest": 0.0, "label": "J0"}
@@ -716,13 +777,14 @@ class StartTabTests(NativeEventGuiTests):
         self.tab.junction.set("J1")
         points = tuple((700.0 + 5.0 * k, 0.0, 30.0) for k in range(61))
         plan = relocate.Plan(self.busy_schedule(), self.sg.place_start(self.grid, (720.0, 0.0, 30.0), (1.0, 0.0, 0.0)),
-                             {}, [], [], relocate.Mover(here["centre"], there["centre"], 0.0),
+                             {}, [], [], relocate.Mover(here["centre"], there["centre"], 0.0, rails),
                              (points, 20.0, 200.0) if rail else None)
         with patch.object(self.window, "commit_schedule", side_effect=self.commit), \
                 patch.object(start_tab.rl, "relocate", return_value=plan), \
                 patch.object(start_tab.LevelDialog, "ask", return_value=choices) as ask:
             self.tab.move_level()
         self.assertEqual(ask.call_args.args[2], {"vehicles": 6, "pickups": 4, "ramps": 1})
+        self.assertEqual(ask.call_args.kwargs, {"fitted": rails is not None})
         return plan
 
     def test_the_move_dialog_asks_what_to_remove_and_how_the_cameras_go(self):
@@ -749,6 +811,23 @@ class StartTabTests(NativeEventGuiTests):
         with patch.object(start_tab.LevelDialog, "wait_window", autospec=True,
                           side_effect=lambda dialog: dialog.accept()), patch.object(start_tab.LevelDialog, "grab_set"):
             self.assertEqual(start_tab.LevelDialog.ask(self.window, "Move?", counts), start_tab.LevelChoices())
+
+    def test_the_move_dialog_says_whether_the_level_s_own_cameras_fit_the_new_road(self):
+        from editor import start_tab
+        for fitted, said, unsaid in ((True, "fitted to the road there", "go through buildings"),
+                                     (False, "go through buildings", "fitted to the road there")):
+            dialog = start_tab.LevelDialog(self.window, "Move?", {"vehicles": 1, "pickups": 1, "ramps": 1}, fitted=fitted)
+            dialog.withdraw()
+            waiting, labels = [dialog], []
+            while waiting:
+                widget = waiting.pop()
+                waiting += widget.winfo_children()
+                if widget.winfo_class() == "TRadiobutton" and str(widget.cget("value")) == start_tab.OWN:
+                    labels.append(widget.cget("text"))
+            dialog.destroy()
+            self.assertEqual(len(labels), 1)
+            self.assertIn(said, labels[0])
+            self.assertNotIn(unsaid, labels[0])
 
     def test_a_cancelled_move_changes_nothing(self):
         before = self.window.get_draft()
@@ -806,15 +885,59 @@ class StartTabTests(NativeEventGuiTests):
         self.assertIs(tab.moved.waves_before, before)
         self.assertIsNone(tab.cleared)
 
-    def test_a_cleared_level_is_still_moved_from_its_own_junction(self):
+    def test_a_cleared_level_is_still_moved_from_its_own_place(self):
         from dataclasses import replace
         tab = self.tab
         near = {"centre": (110.0, 3.8, 30.0), "paths": [0], "used_by": [], "nearest": 0.0, "label": "J0"}
         at_start = {"centre": (12.0, 2.0, 30.0), "paths": [1], "used_by": [], "nearest": 0.0, "label": "J1"}
         tab._junctions = {"J0": near, "J1": at_start}
-        self.assertIs(tab._own_junction(), near)              # nearest its pickups
+        self.assertIs(tab._own_place(), near)              # nearest its pickups
         tab._set(replace(tab.grid, pickups=()))
-        self.assertIs(tab._own_junction(), near)              # (of the original ones, now that it has none)
+        self.assertIs(tab._own_place(), near)              # (of the original ones, now that it has none)
+
+    def test_a_level_between_junctions_is_moved_from_its_crash_area(self):
+        tab = self.tab
+        line = [(x, 3.8, 30.0) for x in range(-200, 401, 20)]
+        self.window.roads = {"paths": [{"id": 0, "center": line, "control_centers": line,
+                                        "control_distances": [20.0 * k for k in range(len(line))]}]}
+        tab._junctions = {}                                # a highway: no junction near the crash
+        place = tab._own_place()
+        self.assertTrue(place["spot"])
+        self.assertEqual(place["label"], "its crash area on road P0")
+        self.assertIs(tab._own_place(), place)             # worked out once
+
+    def test_the_level_s_own_paths_follow_the_new_road(self):
+        from editor import start_tab
+        tab, window = self.tab, self.window
+        self.camera_files()
+        window.schedule = self.busy_schedule()
+        straight = lambda x, z: (tuple((x + 5.0 * k, 0.0, z) for k in range(80)), 100.0, 300.0,  # noqa: E731
+                                 (None,) * 80, ((-6.0, 6.0),) * 80)
+        plan = self.move(start_tab.LevelChoices(cameras=start_tab.OWN), rails=(straight(-100.0, 0.0), straight(700.0, 30.0)))
+        self.assertIn("fitted to the road here", tab.camera_note.get())
+        self.assertNotIn("\u26a0", tab.camera_note.get())
+        # The road at the new place lies 30 units to the side and the car starts 800 units further on.
+        for found, want in zip(tab._camera_lines["intro"], ((800.0, 5.0, 30.0), (810.0, 5.0, 30.0))):
+            for value, wanted in zip(found, want):
+                self.assertAlmostEqual(value, wanted, places=3)
+        options = window._export_plan(window.event, window.get_draft(), window.initial)[2]
+        self.assertEqual(options["camera_moves"], (plan.mover,))
+
+    def test_drawn_points_far_from_the_roads_or_high_over_them_get_a_warning(self):
+        from editor import start_tab
+        tab, window = self.tab, self.window
+        cam = self.camera_files()
+        window.roads = {"paths": [{"id": 0, "center": [(0.0, 2.0, 0.0), (400.0, 2.0, 0.0)]}]}
+
+        def note(*points):
+            tab.cameras = start_tab.Cameras(start_tab.DRAWN, tuple(cam.CameraPoint(point, "crash") for point in points))
+            tab.refresh_cameras()
+            return tab.camera_note.get()
+
+        self.assertNotIn("edge of its map", note((0.0, 10.0, 0.0), (100.0, 24.0, 40.0)))   # 22 over it, 40 beside it
+        self.assertIn("Intro camera: points 1, 3 are far from the roads or high over them",
+                      note((0.0, 10.0, 41.0), (100.0, 10.0, 0.0), (200.0, 24.5, 0.0)))
+        self.assertIn("Intro camera: point 2 is far from the roads", note((0.0, 10.0, 0.0), (600.0, 10.0, 0.0)))
 
     def test_the_cameras_can_keep_the_level_s_own_paths(self):
         from editor import start_tab
@@ -1206,6 +1329,24 @@ class NativeWaveTabTests(NativeEventGuiTests):
         self.assertIn("more bytes", window.status.get())
         self.assertIn("fixed-size part of the track file", window.wave_warning.cget("text"))
         self.assertEqual(window.schedule, self.base)
+
+    def test_too_many_vehicles_are_warned_about_until_the_patch_for_them_is_on(self):
+        from dataclasses import replace
+        window = self.window
+        lane = self.base.waves[0].lanes[0]                    # its last vehicle is a truck with a trailer
+        crowd = replace(lane, vehicles=lane.vehicles + tuple(
+            replace(lane.vehicles[-1], time=1.0 + i * 0.1) for i in range(60)))
+        self.assertTrue(window.commit_schedule(window._with_lane(0, 0, crowd)))
+        text = window.wave_warning.cget("text")
+        self.assertIn("66 vehicles (127 with the trailers)", text)
+        self.assertIn("freezes when one more crashes", text)
+        self.assertIn('tick "let more than 64 vehicles crash" below', text)
+        self.assertEqual(str(window.wave_warning.cget("style")), "Danger.TLabel")
+        window.guard_button.invoke()
+        text = window.wave_warning.cget("text")
+        self.assertIn("above 50 the game does not work properly", text)
+        self.assertNotIn("freezes", text)
+        self.assertEqual(str(window.wave_warning.cget("style")), "Warning.TLabel")
 
     def test_space_error_text_keeps_other_errors_unchanged(self):
         explain = ui.NativeEventsWindow.explain_space_error

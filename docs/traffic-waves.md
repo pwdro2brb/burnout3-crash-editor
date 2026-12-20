@@ -160,10 +160,20 @@ The tab, `waves.py list` and `waves.py show` report how many vehicles the event 
 put on the road (a truck with its trailer counts once; timed vehicles of a lane that a
 later wave replaces before their time are not counted; vehicles that drive away are
 not subtracted). Nothing blocks a large number: above **50** the editor warns that
-the game does not work properly, and from **64** that this is where the game crashed
-in tests (around 64 crashed vehicles). The warning appears only when an edit goes
-beyond 50 and beyond the original event, because four original events (Neon
-Nightmare, Fear Factor, Sunshine Smash, Gate Crasher) already schedule 51 to 56.
+the game does not work properly. The game has room for **64** crashed vehicles, and a
+truck with its trailer takes the room of two: when the vehicles and their trailers are
+more than that, the editor warns that the game freezes if they all crash. The warnings
+appear only when an edit puts more vehicles on the road than the original event, because
+four original events (Neon Nightmare, Fear Factor, Sunshine Smash, Gate Crasher) already
+schedule 51 to 56.
+
+**Experimental: let more than 64 vehicles crash**, under the warnings, patches the game's
+program so that the crash goes on: the wreck farthest from it leaves the road instead, and
+its money still counts
+([how it works](high-density-experiments.md#the-patch-for-more-than-64-crashed-vehicles)).
+Every ISO built while it is ticked has the patch, also with no other edit: such an ISO takes
+the vehicles added with the live editor as well. A game folder or ISO that already has the
+patch shows it ticked.
 
 ### Rules the game relies on
 
