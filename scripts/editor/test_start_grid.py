@@ -21,10 +21,12 @@ def ramp_entry(position, variant):
     return b"".join(struct.pack("<4f", *row, 0.0) for row in rows) + struct.pack("<4I", variant, 0, 0, 0)
 
 
-def resource0(start=(10.0, 2.0, 30.0), pickups=((0, 7), (5, 7), (4, 6), (8, 4)), ramps=1):
+def resource0(start=(10.0, 2.0, 30.0), pickups=((0, 7), (5, 7), (4, 6), (8, 4)), ramps=1, second=None):
+    """``second``: the position of the second player's car, which transforms 1-5 hold (zeros without it)."""
     data = bytearray(sg.GRID_SIZE)
-    struct.pack_into("<12f", data, 0, 0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0)  # right, up, at (+x)
-    struct.pack_into("<3f", data, 0x30, *start)
+    for k, position in enumerate([start] + ([second] * 5 if second else [])):
+        struct.pack_into("<12f", data, k * 0x50, 0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0)  # right, up, at (+x)
+        struct.pack_into("<3f", data, k * 0x50 + 0x30, *position)
     entries = b"".join(pickup_entry((100.0 + 10 * k, 3.8, 30.0), kind, modes)
                        for k, (kind, modes) in enumerate(pickups))
     ramp_bytes = b"".join(ramp_entry((60.0 + 20 * k, 2.0, 30.0), k) for k in range(ramps))
@@ -112,6 +114,38 @@ class StartGridTests(unittest.TestCase):
                 self.assertAlmostEqual(got, want, places=6)
         with self.assertRaises(ValueError):
             sg.place_start(self.grid, (0.0, 0.0, 0.0), (0.0, 1.0, 0.0))
+
+    def test_the_second_player_s_car_is_read_and_written(self):
+        self.assertIsNone(self.grid.second)                         # (the other fixtures have no second car)
+        data = track(resource0(second=(10.0, 2.0, 36.0)))
+        grid = sg.read_grid(data, DESCRIPTOR)
+        self.assertEqual((grid.second.position, grid.second.at), ((10.0, 2.0, 36.0), (1.0, 0.0, 0.0)))
+        self.assertEqual(sg.write_grid(data, DESCRIPTOR, grid), data)
+        # On its own it moves without the first car: only the rows of transforms 1 to 5 change.
+        edited = sg.write_grid(data, DESCRIPTOR, sg.place_second(grid, (12.0, 2.0, 24.0), (0.0, 0.0, 3.0)))
+        back = sg.read_grid(edited, DESCRIPTOR)
+        self.assertEqual((back.second.position, back.second.at), ((12.0, 2.0, 24.0), (0.0, 0.0, 1.0)))
+        self.assertEqual(replace(back, second=None), replace(grid, second=None))
+        for k in range(1, 6):
+            self.assertEqual(edited[R0 + k * 0x50:R0 + k * 0x50 + 0x40], edited[R0 + 0x50:R0 + 0x90])
+        changed = [i - R0 for i in range(len(edited)) if edited[i] != data[i]]
+        self.assertTrue(changed and all(0x50 <= i < 6 * 0x50 and i % 0x50 < 0x40 for i in changed))
+        with self.assertRaisesRegex(ValueError, "second car's start direction"):
+            sg.validate(replace(grid, second=replace(grid.second, at=(0.0, 0.0, 0.0))))
+
+    def test_the_second_player_s_car_goes_along_with_the_first(self):
+        data = track(resource0(second=(10.0, 2.0, 36.0)))           # 6 units to the side of a car that faces +x
+        grid = sg.read_grid(data, DESCRIPTOR)
+        moved = sg.place_start(grid, (100.0, 5.0, 0.0), (0.0, 0.0, 1.0))
+        self.assertEqual([round(v, 6) for v in moved.second.position], [94.0, 5.0, 0.0])
+        self.assertEqual([round(v, 6) for v in moved.second.at], [0.0, 0.0, 1.0])
+        # A grid that does not know its second car has it carried along when it is written.
+        self.assertEqual(sg.write_grid(data, DESCRIPTOR, replace(moved, second=None)),
+                         sg.write_grid(data, DESCRIPTOR, moved))
+        around = sg.turn_around(grid)
+        self.assertEqual((around.position, around.at, around.right), (grid.position, (-1.0, 0.0, 0.0), (0.0, 0.0, 1.0)))
+        self.assertEqual([round(v, 5) for v in around.second.position], [10.0, 2.0, 24.0])
+        self.assertEqual([round(v, 5) for v in around.second.at], [-1.0, 0.0, 0.0])
 
     def test_copying_takes_the_whole_resource(self):
         copied = sg.copy_grid(self.data, DESCRIPTOR, SECOND)

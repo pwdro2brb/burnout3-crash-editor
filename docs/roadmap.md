@@ -54,7 +54,7 @@ The GitHub issues hold the completion criteria and results as the research advan
    where they should not. Since then a level moves by
    [the place it is built around](event-structure.md#the-place-a-level-is-built-around),
    its own camera paths follow the road, and the Cameras page warns about points far from
-   the roads.
+   the roads: the next test ISO, with six levels moved this way, worked (20/12/2026).
 3. **Crash on a track without Crash events** (M and P tracks): works in the emulator as
    a research prototype (`scripts/resources/track_transfer.py`, U-0006 answered). The
    level takes the place of the track's online race stage, with a Crash traffic block
@@ -66,11 +66,14 @@ The GitHub issues hold the completion criteria and results as the research advan
    ([event structure](event-structure.md#a-crash-level-on-a-race-only-track-research-prototype)).
    The editor offers it as an experiment (NOT VALIDATED, A-0001): the **Track** list of
    **Move level** has the 33 tracks whose online race stage can take a level, with or
-   without levels of their own, one moved level per track, trams included. Next: the
-   second player's start, which a move can leave off the road
-   ([event structure](event-structure.md#the-second-players-start-in-a-moved-level)), and the
-   other offline modes on such a track (U-0010). The World Tour and Team Crush load a moved
-   level on its new track (19/12/2026).
+   without levels of their own, one moved level per track, trams included. The World Tour,
+   Team Crush and Double Impact load a moved level on its new track too, and the second
+   player's car gets a place of its own on the road there
+   ([event structure](event-structure.md#the-second-players-start-in-a-moved-level)). The M
+   and P tracks are for one player only: they are
+   [too big for split screen](event-structure.md#split-screen-has-less-room-for-a-track), and
+   making them fit would take 2 MB from the streamed sections. Next: the other offline modes
+   on such a track (U-0010).
 4. **Resource 0 race gates** (`+0x1E0`, `+0x220`): the second pair uses the model
    `finish` and shows on a race's last lap; check whether either pair matters in a Crash.
 5. **Results tally camera**: needs savestates taken during the tally.
@@ -176,7 +179,8 @@ and a bigger car that does not, to compare the traffic objects' damage and state
 - **Density and physics.** Record separately the vehicles present, the concentration at
   the junction and the vehicles converted for the crash. The failures seen with about
   61–65 involved come from the table of 64 crashed vehicles: it was watched overflowing in
-  the running game, and with the experimental patch the crash goes on (19/12/2026).
+  the running game, and with the experimental patch the crash goes on, also in the user's
+  play test (20/12/2026).
   [High-density experiments](high-density-experiments.md)
 - **Disc load path.** The release rule was confirmed on a savestate's RAM; the play test
   of the exported ISO closes the loop through the disc.

@@ -422,7 +422,7 @@ class LevelPatchTests(unittest.TestCase):
         first = lp.make_patch(self.files, both, "first", levels=[1])
         plain = lp.make_patch(self.files, {lp.STAGEHED: self.goals(n2=4000)}, "second")
         self.assertEqual((first.program, plain.program), ((lp.SHARED_GUARD,), ()))
-        self.assertIn("more than 64 vehicles can crash (NOT VALIDATED)", lp.describe(first))
+        self.assertIn("more than 64 vehicles can crash", lp.describe(first))
         self.assertNotIn("more than 64", lp.describe(plain))
         self.assertEqual([item["level"] for item in first.levels], [1])
         for patches in ([first, plain], [plain, first], [first, lp.make_patch(self.files, both, "x", levels=[2])]):

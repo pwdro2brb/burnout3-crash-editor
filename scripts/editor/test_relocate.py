@@ -177,17 +177,42 @@ class RelocateTests(unittest.TestCase):
         self.assertTrue(any("3 vehicles" in note and "left out" in note for note in plan.notes))
 
     def test_no_vehicle_stands_on_the_car_s_start_when_the_event_begins(self):
-        # A vehicle on the car's own road where the car starts (176 units before the junction), and one
-        # near the junction; a wave released later finds the car gone, so it keeps both.
-        lane = WaveLane(2, 0, 0.0, 2, (car(124.0), car(280.0)))
+        # Vehicles on the car's own road: where the car starts (176 units before the junction), right ahead of it,
+        # a little farther and near the junction; a wave released later finds the car gone, so it keeps them all.
+        lane = WaveLane(2, 0, 0.0, 4, (car(124.0), car(150.0), car(152.0), car(280.0)))
         schedule = WaveSchedule((TrafficWave(0.0, (lane,)), TrafficWave(3.0, (lane,))), self.schedule.sources,
                                 {"COMPCAR14": 0})
         plan = rl.relocate(schedule, self.grid, ROADS, self.old, self.new, approach=4)
         first, later = (wave.lanes[0] for wave in plan.schedule.waves)
-        self.assertEqual([round(v.distance) for v in first.vehicles], [280])
-        self.assertEqual(first.initial, 1)
-        self.assertEqual([round(v.distance) for v in later.vehicles], [124, 280])
-        self.assertIn("1 vehicle would stand within 12 units of the car's start and was left out.", plan.notes)
+        self.assertEqual([round(v.distance) for v in first.vehicles], [152, 280])
+        self.assertEqual(first.initial, 2)
+        self.assertEqual([round(v.distance) for v in later.vehicles], [124, 150, 152, 280])
+        self.assertIn("2 vehicles would stand against the car's start or right ahead of it and were left out.",
+                      plan.notes)
+
+    def test_the_second_player_s_car_starts_on_the_lane_beside_the_first(self):
+        grid = sg.place_second(self.grid, (30.0, 0.0, -170.0), self.grid.at)      # 25 units beside it at the old place
+        plan = rl.relocate(self.schedule, grid, ROADS, self.old, self.new, approach=4)
+        self.assertEqual([round(v, 6) for v in plan.grid.position], [1824.0, 0.0, -5.0])
+        self.assertEqual([round(v, 6) for v in plan.grid.second.position], [1824.0, 0.0, 5.0])
+        self.assertEqual([round(v, 6) for v in plan.grid.second.at], [1.0, 0.0, 0.0])
+        self.assertIn("In Team Crush and Double Impact the second car starts 10 units beside the first, on road P5, "
+                      "which runs the other way.", plan.notes)
+        # On a track that only one player can load, it gets the same place and the notes do not name it.
+        alone = rl.relocate(self.schedule, grid, ROADS, self.old, self.new, approach=4, two_players=False)
+        self.assertEqual(alone.grid, plan.grid)
+        self.assertNotIn("second car", " ".join(alone.notes))
+        # The level's traffic counts where it stands there: a vehicle of road 3 stands on road 5, at x 1816.
+        lane = WaveLane(3, 0, 0.0, 1, (car(484.0),))
+        blocked = WaveSchedule((TrafficWave(0.0, (lane,)),), self.schedule.sources, {"COMPCAR14": 0})
+        plan = rl.relocate(blocked, grid, ROADS, self.old, self.new, approach=4)
+        self.assertEqual([(l.source, l.vehicles[0].distance) for l in plan.schedule.waves[0].lanes], [(5, 484.0)])
+        self.assertEqual([round(v, 6) for v in plan.grid.second.position], [1824.0, 0.0, -10.0])
+        self.assertIn("In Team Crush and Double Impact the second car starts 5 units beside the first.", plan.notes)
+        # A level whose file has no second car keeps none.
+        plan = rl.relocate(self.schedule, self.grid, ROADS, self.old, self.new, approach=4)
+        self.assertIsNone(plan.grid.second)
+        self.assertNotIn("second car", " ".join(plan.notes))
 
     def test_a_full_block_keeps_each_wave_s_list_of_lane_speeds(self):
         # As in the game, the wave lists a speed for every road of the track; the block has no room for

@@ -151,18 +151,19 @@ Click the **Models and goals** tab (black circle).
 
 Click the **Start and pickups** tab (black circle).
 
-- The list (grey circle) shows where the player starts and every pickup and ramp of the
-  level. **Shown in** says in which modes each one appears: **normal** is the
-  single-player Crash, **A** the split-screen versus and **B** the co-op. Pickups in grey
-  do not appear in a normal Crash.
+- The list (grey circle) shows where the cars start and every pickup and ramp of the level.
+  **Shown in** says in which modes each one appears: **normal** is the single-player Crash,
+  **A** the split-screen versus (Double Impact) and **B** the co-op (Team Crush). The second
+  player's car is only there in those two. Pickups in grey do not appear in a normal Crash.
 - The buttons under the list (red circle) work on the item you selected in it:
-  - **Place on map** moves the start, pickup or ramp: click the button, then a road on the
-    map (green circle).
+  - **Place on map** moves the car, pickup or ramp: click the button, then a road on the
+    map (green circle). The second player's car goes along with the first one, beside it.
   - **Flip** turns it around (180°).
   - **Remove** removes the pickup or ramp.
   - **Undo all** brings back the level's original start, pickups, ramps and cameras, and
     undoes a move of the whole level.
-- The map (green circle) shows the pickups, the ramps and the player's start. Click one to
+- The map (green circle) shows the pickups, the ramps and where the cars start: a red arrow
+  for the player, a hollow one for the second player (zoom in to see it). Click one to
   select it. The rings are the track's junctions: click one to choose it as the level's
   new place (see [Move the whole level](#move-the-whole-level)).
 - The purple circle holds three pages: **Pickups and ramps**, **Move level** and
@@ -185,7 +186,8 @@ to another place, with its start, pickups, ramps, traffic, and intro and score c
 
 1. In **Track**, choose the track: the level's own track or another one (experimental, see
    below). The tracks with no levels come first, such as the long race tracks, then the
-   tracks that have levels, each with how many.
+   tracks that have levels, each with how many. **One player only** marks the tracks that
+   Team Crush and Double Impact cannot load.
 2. In **Place**, choose where the crash happens: a junction (the list says which ones no
    level uses, on another track too). You can also click its ring on the map (green
    circle): no level uses the green ones. For any other place, click **Road spot** and
@@ -214,8 +216,11 @@ stay as they are, and trams go with the level. Only the offline single race on s
 track was checked (see the
 [README](../README.md#make-a-new-version-of-a-crash-event)).
 
-Any moved level is for one player for now: in Team Crush and Double Impact the second car can
-start off the road or in front of the traffic.
+Two players can play a moved level too, in Team Crush and Double Impact: the second car gets
+a place on the road beside the first one, and you can change it in the **Pickups and ramps**
+page. The long race tracks are the exception. With two players the game has less memory for
+the track, those do not fit, and it stops on the loading screen: the list of tracks says
+**one player only** next to them.
 
 #### Cameras
 
@@ -289,7 +294,7 @@ counts, and so does the vehicle.
   [live editor](#live-editing-in-pcsx2) afterwards.
 - It does not give the game more power: with a lot of vehicles on the road it can still lose
   physics or drawing.
-- The new ISO's name says NOT VALIDATED: the patch was tested in PCSX2 only.
+- It was played in PCSX2 only: nobody has tried it on a real console yet.
 
 ## Live editing in PCSX2
 

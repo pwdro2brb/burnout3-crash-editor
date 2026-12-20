@@ -83,8 +83,8 @@ def main(argv=None) -> int:
             result = lp.build_iso(args.original, patches, args.out, progress=_progress())
             print(f"{args.out}: verified copy, SHA-256 {result['sha256']}")
             for item in result["levels"]:
-                moved = f" (moved to {item['moved_to_track']}, NOT VALIDATED)" if item.get("moved_to_track") else ""
-                print(f"    {item['level']}. {item['title']}{moved}")
+                moved = lp.moved_mark(item)
+                print(f"    {item['level']}. {item['title']}" + (f" ({moved})" if moved else ""))
             if lp.SHARED_GUARD in result["program"]:
                 print(f"    {lp.GUARD_LINE}")
     except (OSError, ValueError) as exc:

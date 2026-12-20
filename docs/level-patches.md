@@ -58,8 +58,8 @@ so the person who receives the patch needs their own original ISO.
   change the same levels again. It needs the patches of that ISO, even when it changes
   other files, since it names that ISO's executable; the editor and `patches.py` put them
   before it. Its notes name that ISO.
-- An ISO that holds a level moved to another track, or the patch for more than 64 crashed
-  vehicles, is named NOT VALIDATED, as when the editor builds it directly.
+- An ISO that holds a level moved to another track is named NOT VALIDATED, as when the editor
+  builds it directly.
 
 ## Keep editing an edited ISO
 

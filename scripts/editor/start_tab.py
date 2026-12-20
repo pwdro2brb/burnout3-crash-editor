@@ -1,4 +1,4 @@
-"""The "Start and pickups" tab: the car's start, the bonus pickups and the ramps of an event."""
+"""The "Start and pickups" tab: where the cars start, the bonus pickups and the ramps of an event."""
 from __future__ import annotations
 
 from collections import Counter
@@ -12,7 +12,7 @@ from tkinter import messagebox
 
 from editor import theme
 from editor.camera_tools import CAMERA_NAMES, DRAWN, OWN, ROAD, Cameras, CameraTools, crash_centre
-from resources import junctions as jn, relocate as rl
+from resources import junctions as jn, relocate as rl, second_start
 from resources import start_grid as sg
 from resources import stream_sections as ss
 from resources import track_transfer as tt
@@ -21,8 +21,9 @@ from resources.crash_events import bgd_path
 from resources.native_roads import nearest_on_line
 from resources.traffic_waves import read_waves, without_traffic, write_waves
 
-HELP = ("Where the car starts, the bonus pickups and the ramps of this event. Select one, click \"Place on map\" "
-        "and click a road: pickups float above it, the start and ramps face along it (Flip turns them around). "
+HELP = ("Where the cars start (the second one in the two-player modes), the bonus pickups and the ramps of this "
+        "event. Select one, click \"Place on map\" "
+        "and click a road: pickups float above it, cars and ramps face along it (Flip turns them around). "
         "Pickups in grey do not appear in a normal Crash. Undo all brings the original back.")
 MOVE_HELP = ("Takes the start, pickups, ramps, traffic and cameras to a junction (green ring: no level there; click "
              "it to choose it) or to any road spot, on this track or, experimentally, on another one.")
@@ -35,17 +36,51 @@ OTHER_TRACK = ("It takes the place of that track's online single-race stage, so 
                "executable so that Single Event loads the level's new track (its CRC stays the same, so PCSX2 "
                "patches and cheats for the game still apply). Experimental, NOT VALIDATED: the editor assumes "
                "offline play never loads that stage; only the offline single race on such a track was checked, so "
-               "Road Rage, Burning Lap, Eliminator and the multiplayer modes there are untested.")
+               "Road Rage, Burning Lap, Eliminator and the two-player races there are untested.")
+ONE_PLAYER = ("Only one player can play the level there: the track is too big for split screen, so Team Crush and "
+              "Double Impact would stop on the loading screen.")   # (tt.one_player_only)
 KIND_SHORT = ("B", "$", "$$", "$$$", "S", "x2", "x4", "G", "St")
 KIND_COLOURS = ("#2e86de", "#2a9d8f", "#2a9d8f", "#2a9d8f", "#5d6b7b", "#e9a03b", "#d1495b", "#8e5bd0", "#5d6b7b")
 MODE_NAMES = {1: "normal", 2: "A", 4: "B"}
+CARS = ("start", "second")   # the rows of the player's car and of the second player's (Team Crush, Double Impact)
+TWO_PLAYERS = 2 | 4          # the modes with a second car
 FAR_START = 100.0   # beyond this the event's traffic is probably far from the car
 PICK_RADIUS = 14    # pixels
+STARTS_APART = 8    # pixels
 MAP_HINT = "Wheel: zoom · drag: move · click: select an item or a place"
 
 
 def _modes_text(mask):
     return ", ".join(name for bit, name in MODE_NAMES.items() if mask & bit) or "none"
+
+
+def draw_starts(c, project, first, second=None, *, selected=None, tags=()):
+    """Draw where the cars start on a map: an arrow with START for the player's and a hollow one with 2ND for the
+    second player's. Each is (position, forward); ``project`` takes a world point to the canvas; their labels go
+    to opposite sides, since the cars stand side by side. On a map of a whole track the two would cover each
+    other: the second one shows from STARTS_APART pixels between them, or when it is ``selected``. The items have
+    the tag "start" or "second", after ``tags``."""
+    at, beside = project(first[0]), project(second[0]) if second is not None else None
+    sx = 1 if beside is not None and beside[0] > at[0] else -1
+    sy = 1 if beside is not None and beside[1] > at[1] else -1
+    cars = [("start", "START", first, at, -sx, -sy)]
+    if second is not None and (selected == "second" or math.dist(at, beside) >= STARTS_APART):
+        cars.insert(1 if selected == "second" else 0, ("second", "2ND", second, beside, sx, sy))
+    red = theme.PALETTE["danger"]
+    for name, label, (position, forward), (x0, y0), side, below in cars:
+        x1, y1 = project([position[k] + forward[k] * 30.0 for k in range(3)])
+        length = math.hypot(x1 - x0, y1 - y0)
+        # (the 3D view can look straight along the car)
+        ux, uy = ((x1 - x0) / length, (y1 - y0) / length) if length > 1e-6 else (0.0, -1.0)
+        big, hollow = name == selected, name == "second"
+        size = 17 if big else 14
+        back = (x0 - ux * 8, y0 - uy * 8)
+        c.create_polygon(x0 + ux * size, y0 + uy * size, back[0] - uy * 7, back[1] + ux * 7,
+                         x0 - ux * 3, y0 - uy * 3, back[0] + uy * 7, back[1] - ux * 7, fill="#ffffff" if hollow else red,
+                         outline=theme.PALETTE["text"] if big else red if hollow else "#ffffff",
+                         width=2 if big or hollow else 1.5, tags=(*tags, name))
+        c.create_text(x0 + 10 * side, y0 + 10 * below, anchor=("n" if below > 0 else "s") + ("w" if side > 0 else "e"),
+                      text=label, fill=red, font=(theme.FAMILY, 9, "bold"), tags=(*tags, name))
 
 
 def _fits(data, offset):
@@ -358,6 +393,8 @@ class StartTab(CameraTools):
                 if track not in (event.track, own) and track not in taken:
                     count = levels[track]
                     has = f"{count} level{'s' if count > 1 else ''}" if count else "no levels"
+                    if tt.one_player_only(track):
+                        has += ", one player only"
                     self._targets[f"{window.track_label(track)} ({has})"] = track
         labels = list(self._targets)
         self.track_choice.configure(values=labels)
@@ -418,7 +455,8 @@ class StartTab(CameraTools):
                 (f" {walled} other road{'s' if walled > 1 else ''} cannot be used: {rl.WALLED}." if walled else "") +
                 ("" if self.walls(self.target_track) else
                  " ⚠ The game's walls could not be read for this track, so they were not checked.") +
-                (" ⚠ Another track: experimental, NOT VALIDATED (see Move level)." if self.target_track else ""))
+                (" ⚠ Another track: experimental, NOT VALIDATED (see Move level)." if self.target_track else "") +
+                (f" {ONE_PLAYER}" if self.target_track and tt.one_player_only(self.target_track) else ""))
 
     def sections(self, track=None):
         """The streaming sections of ``track`` (by default the level's track; None when STREAMED.DAT is missing)."""
@@ -567,6 +605,9 @@ class StartTab(CameraTools):
             self.draw()
             return
         tree.insert("", "end", iid="start", values=("Start (player's car)", "all", self._where(grid.position)))
+        if grid.second is not None:
+            tree.insert("", "end", iid="second", values=("Second player's car", _modes_text(TWO_PLAYERS),
+                                                         self._where(grid.second.position)))
         for index, pickup in enumerate(grid.pickups):
             tags = () if pickup.modes & sg.NORMAL_MODE else ("hidden",)
             tree.insert("", "end", iid=f"pickup:{index}", tags=tags,
@@ -600,6 +641,14 @@ class StartTab(CameraTools):
                     "traffic (Traffic waves tab), or use Move level.")
         else:
             text = ""
+        alone = tt.one_player_only(self.event.track)
+        if alone:
+            text += ("\n" if text else "") + "⚠ " + ONE_PLAYER
+        wrong = () if alone else second_start.check(grid, getattr(self.window, "roads", None), self.window.schedule,
+                                                    self.walls() if grid.second is not None else None)
+        if wrong:
+            text += ("\n" if text else "") + (f"⚠ The second player's car would start {' and '.join(wrong)}. Select it "
+                                              "in the list and place it on another lane.")
         self.warning.configure(text=text)
         (self.warning.grid if text else self.warning.grid_remove)()
         self.draw()
@@ -612,14 +661,19 @@ class StartTab(CameraTools):
     def _iid(selected):
         if not selected:
             return None
-        return "start" if selected[0] == "start" else f"{selected[0]}:{selected[1]}"
+        return selected[0] if selected[0] in CARS else f"{selected[0]}:{selected[1]}"
+
+    @staticmethod
+    def _item(iid):
+        """What the row or the map item ``iid`` is, as ``selected`` holds it."""
+        kind, _, index = iid.partition(":")
+        return (kind,) if kind in CARS else (kind, int(index))
 
     def row_selected(self):
         rows = self.tree.selection()
         if not rows:
             return
-        kind, _, index = rows[0].partition(":")
-        self.selected = (kind,) if kind == "start" else (kind, int(index))
+        self.selected = self._item(rows[0])
         self._show_item_fields()
         self.draw()
 
@@ -656,7 +710,7 @@ class StartTab(CameraTools):
 
     def toggle_placing(self):
         if self.grid is None or not self.selected:
-            self.window.status.set("Select the start, a pickup or a ramp first.")
+            self.window.status.set("Select a car, a pickup or a ramp first.")
             return
         if self.target_track is not None:   # items go on the roads of the track the level is on
             self.track_choice.set(next(iter(self._targets), ""))
@@ -669,15 +723,25 @@ class StartTab(CameraTools):
                       if self.placing else MAP_HINT)
         self.canvas.configure(cursor="crosshair" if self.placing else "")
 
+    def _beside(self, grid):
+        """``grid`` with the second player's car beside the first, on the best lane there."""
+        place = None if grid.second is None else second_start.find(grid, getattr(self.window, "roads", None),
+                                                                   self.window.schedule, self.walls())
+        return grid if place is None else replace(grid, second=place.car)
+
     def place_at(self, point, direction):
         """Move the selected item to a road ``point``; ``direction`` is the road's direction there."""
         grid, selected = self.grid, self.selected
         if grid is None or not selected:
             return False
-        if selected[0] == "start":
+        if selected[0] in CARS:
             if sum(a * b for a, b in zip(direction, grid.at)) < 0:
                 direction = tuple(-v for v in direction)
-            new, what = sg.place_start(grid, point, direction, self.sections()), "The start"
+            if selected[0] == "start":
+                new = self._beside(sg.place_start(grid, point, direction, self.sections()))
+                what = "The start" + (", with the second player's car beside it," if new.second is not None else "")
+            else:
+                new, what = sg.place_second(grid, point, direction), "The second player's car"
         elif selected[0] == "pickup":
             pickups = list(grid.pickups)
             pickups[selected[1]] = sg.place_pickup(pickups[selected[1]], point)
@@ -704,12 +768,14 @@ class StartTab(CameraTools):
 
     def flip(self):
         grid, selected = self.grid, self.selected
-        if grid is None or not selected or selected[0] not in ("start", "ramp"):
-            self.window.status.set("Select the start or a ramp to turn it around.")
+        if grid is None or not selected or selected[0] not in (*CARS, "ramp"):
+            self.window.status.set("Select a car or a ramp to turn it around.")
             return
         if selected[0] == "start":
-            self._set(replace(grid, right=tuple(-v for v in grid.right), at=tuple(-v for v in grid.at)),
-                      "The car now starts facing the other way.")
+            self._set(self._beside(sg.turn_around(grid)), "The car now starts facing the other way.")
+        elif selected[0] == "second":
+            self._set(sg.place_second(grid, grid.second.position, tuple(-v for v in grid.second.at)),
+                      "The second player's car now starts facing the other way.")
         else:
             ramps = list(grid.ramps)
             ramp = ramps[selected[1]]
@@ -746,8 +812,8 @@ class StartTab(CameraTools):
 
     def remove(self):
         grid, selected = self.grid, self.selected
-        if grid is None or not selected or selected[0] == "start":
-            self.window.status.set("Select a pickup, a ramp or a camera point to remove (the start cannot be removed).")
+        if grid is None or not selected or selected[0] in CARS:
+            self.window.status.set("Select a pickup, a ramp or a camera point to remove (the cars cannot be removed).")
             return
         if selected[0] in CAMERA_NAMES:
             self.remove_camera_point()
@@ -816,6 +882,7 @@ class StartTab(CameraTools):
             self.window.status.set(window.wave_error or "This event's traffic waves cannot be edited.")
             return
         new_track = self.target_track
+        alone = tt.one_player_only(new_track or self.event.track)
         problem = self._transfer_problem()
         if problem:
             self.window.status.set(problem)
@@ -831,21 +898,23 @@ class StartTab(CameraTools):
             if new_track is None:
                 here = getattr(window, "track_draft", None) or window.track_bytes
                 plan = rl.relocate(window.schedule, self.grid, window.roads, old, target, sections=self.sections(),
-                                   fits=_fits(here, window.event.event_offset), walls=self.walls())
+                                   fits=_fits(here, window.event.event_offset), walls=self.walls(),
+                                   two_players=not alone)
             else:
                 staged, host = self._staged(new_track)
                 plan = rl.relocate(window.schedule, self.grid, window.roads, old, target,
                                    sections=self.sections(new_track), new_roads=window.roads_of(new_track),
                                    new_schedule=read_waves(staged, host.block),
                                    fits=_fits(window.with_models(staged, host.block), host.block),
-                                   walls=self.walls(new_track))
+                                   walls=self.walls(new_track), two_players=not alone)
         except ValueError as exc:
             self.window.status.set(str(exc))
             return
         before = sum(len(l.vehicles) for w in window.schedule.waves for l in w.lanes)
         after = sum(len(l.vehicles) for w in plan.schedule.waves for l in w.lanes)
         where = target["label"] if new_track is None else f"{target['label']} on {window.track_label(new_track)}"
-        summary = (f"Move the level from {old['label']} to {where}?\n\n" + "\n".join(plan.notes) +
+        summary = (f"Move the level from {old['label']} to {where}?\n\n" +
+                   "\n".join([*plan.notes, *([ONE_PLAYER] if alone else [])]) +
                    (f"\n{after} of {before} vehicles are kept.\n\n" if before else "\nThe level has no vehicles.\n\n") +
                    (OTHER_TRACK + " Play it." if new_track else
                     "The other tables of the event stay where they were (their purpose is unknown), so this is "
@@ -969,7 +1038,8 @@ class StartTab(CameraTools):
                 x, y, z = chosen["centre"]
                 return [(x - 250.0, y, z - 250.0), (x + 250.0, y, z + 250.0)]
             return [p for path in self._map_roads().get("paths", []) for p in path["center"][::8]]
-        return ([grid.position] + [p.position for p in grid.pickups] + [r.position for r in grid.ramps]
+        return ([car.position for car in (grid, grid.second) if car is not None]
+                + [p.position for p in grid.pickups] + [r.position for r in grid.ramps]
                 + [p.position for which in CAMERA_NAMES for p in self.camera_points(which)])
 
     def fit(self):
@@ -1041,7 +1111,8 @@ class StartTab(CameraTools):
             c.create_text(x + 13, y - 11, anchor="w", text=junction["label"], fill=colour,
                           font=(theme.FAMILY, 8, "bold"), tags=("junction",))
         legend = ("rings: junctions, diamonds: road spots (green: no level there)" + (
-            "   red arrow: start   circles: pickups (grey: not in a normal Crash)   triangles: ramps"
+            "   red arrow: start (hollow: the second player's)   circles: pickups (grey: not in a normal Crash)   "
+            "triangles: ramps"
             if self.target_track is None else ""))
         if self.show_cameras.get() and self.target_track is None:
             legend += "\npurple: intro camera, teal: score camera (numbered squares: the points you drew)"
@@ -1085,20 +1156,9 @@ class StartTab(CameraTools):
                           tags=("item", f"pickup:{index}"))
             c.create_text(x, y, text=KIND_SHORT[pickup.kind], fill="#ffffff", font=(theme.FAMILY, 7, "bold"),
                           tags=("item", f"pickup:{index}"))
-        x0, y0 = project(grid.position)
-        ahead = [grid.position[k] + grid.at[k] * 30.0 for k in range(3)]
-        x1, y1 = project(ahead)
-        length = math.hypot(x1 - x0, y1 - y0) or 1.0
-        ux, uy = (x1 - x0) / length, (y1 - y0) / length
-        big = selected == "start"
-        size = 17 if big else 14
-        back = (x0 - ux * 8, y0 - uy * 8)
-        c.create_polygon(x0 + ux * size, y0 + uy * size, back[0] - uy * 7, back[1] + ux * 7,
-                         x0 - ux * 3, y0 - uy * 3, back[0] + uy * 7, back[1] - ux * 7,
-                         fill=theme.PALETTE["danger"], outline=theme.PALETTE["text"] if big else "#ffffff",
-                         width=2 if big else 1.5, tags=("item", "start"))
-        c.create_text(x0 + 10, y0 + 10, anchor="nw", text="START", fill=theme.PALETTE["danger"],
-                      font=(theme.FAMILY, 9, "bold"), tags=("item", "start"))
+        draw_starts(c, project, (grid.position, grid.at),
+                    None if grid.second is None else (grid.second.position, grid.second.at),
+                    selected=selected, tags=("item",))
 
     def road_point(self, x, y):
         """(world point, unit road direction) of the road nearest to canvas (x, y), or None."""
@@ -1183,10 +1243,9 @@ class StartTab(CameraTools):
                                            event.x + PICK_RADIUS / 2, event.y + PICK_RADIUS / 2)
         for item in reversed(hit):
             tags = [t for t in self.canvas.gettags(item) if t != "item" and t != "current"]
-            if tags and (tags[0] == "start" or ":" in tags[0]):
-                kind, _, index = tags[0].partition(":")
+            if tags and (tags[0] in CARS or ":" in tags[0]):
                 self._press = self._drag = None
-                self.selected = (kind,) if kind == "start" else (kind, int(index))
+                self.selected = self._item(tags[0])
                 self.refresh()
                 return
 

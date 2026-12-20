@@ -217,6 +217,9 @@ class LevelPatchTests(unittest.TestCase):
         with mock.patch.object(lp.tt, "patch_track_lookup", side_effect=lookup):
             first = lp.make_patch(self.files, {lp.PRGDATA: move(3, "AS_M1_V1"), lp.EXECUTABLE: moved_exe}, "3")
             second = lp.make_patch(self.files, {lp.PRGDATA: move(5, "EU_P2_V1"), lp.EXECUTABLE: moved_exe}, "5")
+            self.assertIn(" (moved to EU_P2_V1, one player only, NOT VALIDATED)", lp.describe(second))
+            self.assertEqual(lp.moved_mark({"moved_to_track": "AS_C1_V2"}), "moved to AS_C1_V2, NOT VALIDATED")
+            self.assertEqual(lp.moved_mark({"level": 1}), "")
             merged, levels = lp.combine(self.files, [first, second])
             self.assertEqual(merged[lp.EXECUTABLE], moved_exe)
             self.assertEqual({item["level"]: item.get("moved_to_track") for item in levels},

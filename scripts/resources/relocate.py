@@ -20,8 +20,12 @@ yet first, never the car's own road), and a lane on a road away from the junctio
 where the level's turn and shift take it, onto a road there that runs the same way.
 Two lanes share a road only when no wave lists both. A lane is left out only when no
 road can take it, or when the event block has no room for it (the least busy go first).
-A vehicle standing within NEAR_START of the car's start in a wave that starts with the
-event is left out too: the game's own levels never put one there.
+A vehicle that stands against the car's start, or so near ahead of it that the car has no room to set off
+(second_start.in_the_way), in a wave that starts with the event is left out too: the game's own levels never
+put one there.
+
+The second player's car (Team Crush and Double Impact) starts beside the first on the road there, on the
+nearest lane the traffic leaves free (resources/second_start.py).
 
 The car must start and drive inside the roads the game leaves open (resources/track_walls.py):
 the game closes the roads a track does not use with glowing barriers, and a level moved onto such a
@@ -57,10 +61,11 @@ import collections
 from dataclasses import dataclass, replace
 import math
 
+from resources import second_start
 from resources import start_grid as sg
 from resources import stream_sections as ss
 from resources import track_walls as tw
-from resources.native_roads import point_at_distance
+from resources.native_roads import direction_at, path_geometry, point_at_distance, project
 
 AGAINST = ("the race route runs the other way (the game's red barrier would block the car), or the map would "
            "not load in time (the drive runs against the track's streaming sections, skips some or ends too near "
@@ -86,7 +91,6 @@ CEILING = 4.0           # a road at least this far over a rail point is a bridge
 JUNCTION_REACH = 45.0   # a road takes part in a junction when it passes this close to its centre
 APPROACH_REACH = 15.0   # the car can drive in on a road that passes this close to the centre
 ROLE_ANGLE = math.radians(35)  # a lane's new road must cross at about the same angle to the approach
-NEAR_START = 12.0       # no vehicle of a wave that starts with the event stands this close to the car's start
 ON_ROAD = 20.0          # a start this close to a road running its way is on that road
 TURNED_IN = 0.5         # a car that left its road comes in along a road within 60 degrees of the straight line
 PLACE_RADIUS = 300.0    # a level's own place lies within this of the middle of its crash area
@@ -102,36 +106,6 @@ class Plan:
     notes: list
     mover: object = None   # turns and moves points from the old junction to the new one
     rail: tuple = None     # (points, start, junction, clearances): the road the cameras follow there (camera_rail)
-
-
-def _geometry(path):
-    return path.get("control_centers") or [], path.get("control_distances") or []
-
-
-def project(path, point):
-    """(distance along ``path``, horizontal gap, unit direction) of the point of ``path`` nearest ``point``."""
-    centers, distances = _geometry(path)
-    best = None
-    for k in range(len(centers) - 1):
-        a, b = centers[k], centers[k + 1]
-        dx, dz = b[0] - a[0], b[2] - a[2]
-        length2 = dx * dx + dz * dz
-        if length2 <= 1e-12:
-            continue
-        t = max(0.0, min(1.0, ((point[0] - a[0]) * dx + (point[2] - a[2]) * dz) / length2))
-        gap = math.hypot(a[0] + t * dx - point[0], a[2] + t * dz - point[2])
-        if best is None or gap < best[1]:
-            length = math.sqrt(length2)
-            best = (distances[k] + t * (distances[k + 1] - distances[k]), gap, (dx / length, dz / length))
-    return best
-
-
-def direction_at(path, distance):
-    a = point_at_distance(path, distance - 2.0)
-    b = point_at_distance(path, distance + 2.0)
-    dx, dz = b[0] - a[0], b[2] - a[2]
-    length = math.hypot(dx, dz) or 1.0
-    return dx / length, dz / length
 
 
 def _rotate(vector, angle):
@@ -204,7 +178,7 @@ def nearest_road(roads, point, direction=None, *, exclude=()):
 def _first_pass(path, start, point):
     """(distance, gap) where ``path`` first passes within JUNCTION_REACH of ``point`` after its distance
     ``start`` (a race route can pass a place more than once), or its nearest point after ``start``."""
-    centers, distances = _geometry(path)
+    centers, distances = path_geometry(path)
     best = None
     for k in range(len(centers) - 1):
         length = distances[k + 1] - distances[k]
@@ -538,7 +512,7 @@ def camera_rail(roads, path, start, cross, junction, direction, behind=RAIL_BEHI
 
 
 def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, sections=None, *,
-             new_roads=None, new_schedule=None, fits=None, walls=None) -> Plan:
+             new_roads=None, new_schedule=None, fits=None, walls=None, two_players=True) -> Plan:
     """Plan of the level moved from ``old_junction`` to ``new_junction`` (junctions from find_junctions).
 
     ``approach`` is the path id the car drives along into the new junction; by default
@@ -558,6 +532,9 @@ def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, s
 
     ``fits`` (a schedule -> bool) says whether the block that will hold the level takes the
     waves; when it does not, recreated lanes are left out, the least busy first, until it does.
+
+    ``two_players`` is False on a track that only one player can load (track_transfer.one_player_only): the
+    second player's car gets a place there too, but the notes do not name it.
     """
     paths = {p["id"]: p for p in roads["paths"]}
     target_roads = new_roads or roads
@@ -756,8 +733,8 @@ def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, s
             recreated.append((old_id, choice[0]))
     def build(in_place=False):
         """The waves with every lane on its new road, how many standing vehicles had no room and how
-        many would stand on the car's start (the game's own levels never put one within NEAR_START of
-        it in a wave that starts with the event: the car would start inside or against it).
+        many would stand in the way of the car's start (second_start.in_the_way: the game's own levels
+        never have one there in a wave that starts with the event).
 
         ``in_place``: on the same track, each wave keeps its list of roads with speeds, so the
         block's writer keeps the list where it is instead of needing room for a new one: a listed
@@ -779,8 +756,8 @@ def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, s
                 kept = [v for v in placed if 0.0 <= v.distance <= length]
                 lost += len(placed) - len(kept)
                 if wave.start <= 0.0:
-                    clear = [v for v in kept if math.dist(point_at_distance(new_paths[new_id], v.distance),
-                                                          start_point) >= NEAR_START]
+                    clear = [v for v in kept if not second_start.in_the_way(
+                        point_at_distance(new_paths[new_id], v.distance), start_point, heading)]
                     blocking += len(kept) - len(clear)
                     kept = clear
                 timed = list(lane.vehicles[lane.initial:])
@@ -852,8 +829,13 @@ def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, s
         notes.append(f"{lost_vehicles} vehicle{'s' if lost_vehicles > 1 else ''} would stand past the end of "
                      f"{'their' if lost_vehicles > 1 else 'its'} new road and {'were' if lost_vehicles > 1 else 'was'} left out.")
     if blocking:
-        notes.append(f"{blocking} vehicle{'s' if blocking > 1 else ''} would stand within {NEAR_START:.0f} units of "
-                     "the car's start and " + ("were" if blocking > 1 else "was") + " left out.")
+        notes.append(f"{blocking} vehicle{'s' if blocking > 1 else ''} would stand against the car's start or right "
+                     "ahead of it and " + ("were" if blocking > 1 else "was") + " left out.")
+    if grid.second is not None:
+        beside = second_start.find(new_grid, target_roads, new_schedule_out, walls)
+        new_grid = replace(new_grid, second=beside.car)
+        if two_players:
+            notes.append(beside.text)
     rail = camera_rail(target_roads, path, cross - lead, cross, new_junction, new_dir)
     own = _along(_car_roads(roads, grid), old_junction["centre"])
     if own is not None:

@@ -15,9 +15,10 @@ The routine lies over two functions of the network library (0x239BC8) that nothi
 the executable is kept with a header word of its own, so this patch shares no byte with the track lookup's
 (track_transfer.py) and the goals' text (goal_text.py).
 
-ASSUMPTION A-0006, NOT VALIDATED: with the patch a level goes on past 64 crashed vehicles. In PCSX2 (19/12/2026) it
-did in Single Event, after Retry, in the World Tour and with two players, up to 102 crashed; the same level failed at
-about 64 without it, three times out of three. No one has played it yet, nor on a real console.
+ASSUMPTION A-0006, confirmed by the user's play test (20/12/2026, PCSX2): with the patch a level goes on past 64
+crashed vehicles. In a hidden PCSX2 (19/12/2026) it did in Single Event, after Retry, in the World Tour and with two
+players, up to 102 crashed; the same level failed at about 64 without it, three times out of three. It was not tried
+on a real console, nor in Party Crash.
 """
 from __future__ import annotations
 
