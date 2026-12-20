@@ -223,7 +223,7 @@ from whose start the route runs the car's way, at the start and at points up to 
 unit around it (`ROUTE_JITTER`), so a start that rests on a rounding step is not used.
 Turning the car around, as the user did on Tropical Drive, works for the same reason: the
 barrier then stands behind it. At level 4's junction the editor now brings the car in on
-P23 instead of P22.
+P23 instead of P22, and in the user's play test (18/12/2026) the barrier stood behind it.
 
 #### The end of a track that does not loop
 
@@ -234,12 +234,13 @@ loads two windows around the player's section, from 4 sections behind to 4 ahead
 them forward. On a point-to-point track (the eight P tracks: Mountain Parkway's last
 section lies 9,195 units from its first) the windows of a start near the end take in the
 far start of the track instead of what lies ahead. That fits ground that stops holding the
-car, but it is not validated: the race gates the moved level keeps from its own track
-(resource 0 `+0x1E0`) are the other explanation not ruled out. No original Crash level is
-on such a track, and every other level of the mega test started at least 21 sections from
-the end. `stream_sections.loops` tells a loop (the last section next to the first: all 28
-C and M tracks) from a point-to-point track, and on the latter `relocate` keeps the drive
-and the pickups `END_MARGIN` sections (8, ASSUMPTION A-0004) away from the end.
+car. No original Crash level is on such a track, and every other level of the mega test
+started at least 21 sections from the end. `stream_sections.loops` tells a loop (the last
+section next to the first: all 28 C and M tracks) from a point-to-point track, and on the
+latter `relocate` keeps the drive and the pickups `END_MARGIN` sections (8, ASSUMPTION
+A-0004) away from the end. Moved to the same track with this rule (J5), level 14 worked
+normally in the user's play test of 18/12/2026. The race gates it keeps from its own track
+(resource 0 `+0x1E0`), the other explanation until then, came along in that test too.
 
 `resources/start_grid.py` reads and writes the start, the pickups and the ramps, places
 them on a road and copies a whole resource 0 from another event of the same track; the
@@ -254,7 +255,8 @@ merged within 40 units. A junction is *used* when an event's start or pickups ar
 (71 of them with three or more roads), for example US_C1_V1's J1 (9 roads, 837 units
 from any level).
 
-`resources/relocate.py` moves a whole level to one of them, keeping its design:
+`resources/relocate.py` moves a whole level to one of them, keeping its design
+([its own place](#the-place-a-level-is-built-around) goes to the new junction):
 
 - the car starts as far before the new junction as it started before the old one, on
   the road leading into it (by default the longest one);
@@ -291,6 +293,48 @@ records, `+0xAC`) and resource 0's race gates at `+0x1E0`. The levels of test 4 
 with them left at the old place, so they do not stop a moved level from working; what
 they do is still open.
 
+### The place a level is built around
+
+Until December 2026 a move took the junction nearest the pickups to the chosen one. In 22 of
+the 100 levels that junction lies behind the car's start, and in others the crash happens on
+a road after it, so the parts of the level came apart. In the user's play test of 18/12/2026,
+the cars of Shut Up and Jump (level 6) moved to AS_M1_V2 J4 were very far from the player: its
+queue stood 690 to 720 units from the car's start, and 205 to 234 in the original.
+
+`relocate.own_place` now picks the place: a junction, or the spot of a road
+([`road_spot`](#road-spots-and-recreated-lanes)), that lies ahead of the car and within 300
+units of the middle of the pickups. The share of the level's vehicles whose roads pass
+there counts most, then how near the pickups are. It is not the junction nearest the pickups
+in 56 of the 100 levels (a road spot in 53 of them). At the same junction, level 6's queue
+now stands 204 to 234 units from the car.
+
+Both rules on the same 1,175 moves (each level to up to 4 junctions of its track and of two
+others):
+
+| | Nearest junction | Own place |
+| --- | --- | --- |
+| Moves the rules allow | 464 | 521 |
+| Vehicles kept (mean) | 52 % | 74 % |
+| Change of the distance from the start to the crash area (mean) | 142 units | 19 units |
+| Pickups that end up off the road | 56 % | 30 % |
+| Levels that lost all their traffic in every move | 12 | 0 |
+
+The 12 levels were 18, 19, 27, 54, 56, 61, 72, 77, 87, 94, 97 and 100; another 11 lost all of
+it in at least half of their moves.
+
+### The second player's start in a moved level
+
+Known problem, not fixed yet. Transform 1 of resource 0 is where the second player's car
+starts in Team Crush and Double Impact. In the 100 original levels it stands beside the first
+car (5 to 29 units to the side, 6.3 or less in half of them, and about level with it), on the
+next lane. A move keeps that distance and side, whatever is there: in 399 sampled moves
+the second car stood outside the roads the game leaves open 96 times, and more than 6 units
+from the middle of every lane 103 times (3 of the 100 originals do).
+
+In Marina Mayhem moved to AS_C1_V2 J9, the second car stood on the other carriageway and the
+traffic hit it 2 seconds after the start (19/12/2026, hidden PCSX2). Single Event and the
+World Tour have one car and do not use that start.
+
 ### Road spots and recreated lanes
 
 Long roads such as highways have few junctions, so a level can also go to any spot of a
@@ -299,10 +343,11 @@ nearest point of the nearest road, and the roads passing within 15 units of it a
 ones the car can drive in on.
 
 Every level's traffic block has a traffic source for every road of its track, but its
-lanes were made for its own junction: 943 of the 3,005 vehicles of the 100 levels (282
-lanes) are on roads more than 45 units from the level's junction, background traffic that
-does not touch the junction's roads. A move used to leave out every lane with no road
-playing its part at the new place. Now such a lane is recreated, busiest first:
+lanes were made for its own place: 252 of the 3,005 vehicles of the 100 levels (84 lanes)
+are on roads more than 45 units from it, background traffic that does not touch its roads
+(943 vehicles from the junction nearest the pickups, which a move used before). A move used
+to leave out every lane with no road playing its part at the new place. Now such a lane is
+recreated, busiest first:
 
 - a lane through the old junction goes onto a road through the new place, at any angle:
   one no lane uses yet first, then the one where fewer of its standing vehicles would
@@ -331,15 +376,17 @@ wave's moving traffic took, and none of its vehicles moved (the user's play test
 11 and 16 had standing queues driving off. Redone with the editor, the mega test's moves
 give every lane its own speed (level 15 keeps 21 of its 52 vehicles where it kept 27).
 That is 17 of the 18 levels: the editor now refuses level 14's old place, too near the
-[end of its track](#the-end-of-a-track-that-does-not-loop).
+[end of its track](#the-end-of-a-track-that-does-not-loop). The user played levels 11, 15 and
+16 made this way on 18/12/2026: their traffic drove, at its normal speed.
 
 The game's levels never have a standing vehicle within 12 units of the car's start in a
 wave that starts with the event (none of 1,357), so a move leaves out any vehicle that
 would stand there; before, 53 of the sampled moves below put one there.
 
-`.investigations/event-places/artifacts/lane_recreation_check.py` compares this with the
+`.investigations/event-places/artifacts/lane_recreation_check.py` compared this with the
 previous rule on every level (up to 8 junctions and 4 road spots of its track each) and on
-3 highway spots of each Continental Run direction for the 77 levels that can change track:
+3 highway spots of each Continental Run direction for the 77 levels that can change track,
+all moved by the junction nearest their pickups:
 
 | Moves | Vehicles kept before | Now | Median share kept |
 | --- | --- | --- | --- |
@@ -355,7 +402,7 @@ them fit with the original speed lists; with the room check 43 fit
 (`speeds_room_probe.py`). Standing vehicles less than 10 units apart on one road in one
 wave: 335 in the moves against 257 before, about 0.4 per move, against 71 in the 100
 original levels (0.7 per level). What the game does with a speed left on a road the level
-no longer uses is not known; none of this was played yet.
+no longer uses is not known.
 
 ### The game's walls
 
@@ -491,7 +538,10 @@ isolated PCSX2, Single Event > Crash > T-boned opened `tracks/EU/P2_V1/Gamedata.
 level played on Continental Run. The test ISO the editor then built, with the patched
 executable on the disc, did the same: T-boned loaded Continental Run and played to the
 results (8 vehicles), and Heavy Hitter (moved within its own track) kept its track. The
-multiplayer Crash setup and the World Tour have not been run with a moved level.
+World Tour works too: Marina Mayhem, moved from US_C1_V2 to AS_C1_V2, loaded the new track
+from there and played to the crash (19/12/2026, hidden PCSX2); the World Tour's map still
+shows the level at its old place. Team Crush loaded its new track too, but the
+[second player's start](#the-second-players-start-in-a-moved-level) is not solved.
 
 An earlier run, with the test ISO `Track transfer test 1 - levels 3 and 1` and no patch,
 was read as Trailer Trash on US_P1_V1 and Marina Mayhem on US_M1_V1 reaching the results.

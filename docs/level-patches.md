@@ -47,14 +47,19 @@ so the person who receives the patch needs their own original ISO.
   refused. Keep one of them.
 - Levels moved to other tracks share one change of the executable (the track lookup), so
   several moved levels can go together. So do levels with goals above $999,999 (the
-  [room for the goals' text](native-crash-events.md#goals-above-999999)); the two changes have
-  no byte in common.
+  [room for the goals' text](native-crash-events.md#goals-above-999999)), and levels built
+  with the patch that lets
+  [more than 64 vehicles crash](high-density-experiments.md#the-patch-for-more-than-64-crashed-vehicles).
+  The three changes have no byte in common, so an ISO can hold them all.
+- The patch for more than 64 crashed vehicles works for the whole game. Every level of an
+  edit made with it takes it along, also when `--level` keeps only one of them, and an ISO
+  built from several level patches has it as soon as one of them does.
 - A patch made **on top of an edited ISO** (see below) continues that ISO's edits and may
   change the same levels again. It needs the patches of that ISO, even when it changes
   other files, since it names that ISO's executable; the editor and `patches.py` put them
   before it. Its notes name that ISO.
-- An ISO that holds a level moved to another track, or one with a goal above $999,999, is
-  named NOT VALIDATED, as when the editor builds it directly.
+- An ISO that holds a level moved to another track, or the patch for more than 64 crashed
+  vehicles, is named NOT VALIDATED, as when the editor builds it directly.
 
 ## Keep editing an edited ISO
 
@@ -74,6 +79,7 @@ A level patch is UTF-8 JSON:
 | `game` | `serial` (`SLUS-21050`) and `executable_sha256`, the SHA-256 of the executable on the disc the patch was made on: the original game's, or the edited ISO's it continues. |
 | `title`, `notes` | Free text (the title is at most 200 characters). |
 | `levels` | For each level changed: `level` (1–100), `title`, `track`, the `files` that hold its changes, `moved_to_track` when the level moved to another track and `big_goals` (`true`) when it has a goal above $999,999. |
+| `program` | Only when the edit changes the executable for the whole game and not for one level: `["crash guard"]` is the patch for more than 64 crashed vehicles. |
 | `files` | For each file changed: `path` on the disc, `size`, `original_sha256`, `patched_sha256` and `runs`. |
 | `runs` | Changed bytes as `"OFFSET:BYTES"` strings in hexadecimal, in file order, for example `"1A2B0:0000fa45"`. |
 

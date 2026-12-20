@@ -115,7 +115,7 @@ python -B scripts/editor/run_editor.py
    model can be chosen; one the event does not load
    yet is added to it. In **Models and goals**, replace or add models, or change the goals
    (at most $999,999 each: the game's medal text has room for 10 characters; an
-   experimental mode, not validated, makes room for goals up to $9,999,999) and the
+   experimental mode makes room for goals up to $9,999,999) and the
    Crashbreaker count. In **Start and pickups**, move the car's start along a road, and
    place, add, remove or change the bonus pickups (boost, cash, x2, x4…) and the ramps;
    pickups shown in grey only appear in other Crash modes. **Move level** puts the whole
@@ -124,10 +124,10 @@ python -B scripts/editor/run_editor.py
    at any spot of a road (**Road spot**, then click the road: highways have few
    junctions). It asks whether to remove the level's vehicles, pickups and ramps, to
    build the place from zero, and how the cameras go: along the car's road there
-   (automatic), by the level's own paths moved with it, or through the points you draw on
-   the map (the **Cameras** page does the same for a level that did not move; drawn paths
-   were not played yet). Traffic lanes whose road has no counterpart at the new place are
-   recreated on another road there instead of being left out. The car always drives in
+   (automatic), by the level's own paths fitted to that road, or through the points you draw
+   on the map (the **Cameras** page does the same for a level that did not move). Traffic
+   lanes whose road has no counterpart at the new place are recreated on another road there
+   instead of being left out. The car always drives in
    towards the track's higher streaming sections, through consecutive ones, and the way
    the race route runs where it starts (on a street the race takes both ways, the way the
    game's own arithmetic picks), as in the original levels, so the game's red barrier
@@ -135,6 +135,11 @@ python -B scripts/editor/run_editor.py
    and drives inside the roads the game leaves open, with room ahead before the glowing
    walls that close the other roads (the note under the list names the road it takes, or
    says why no road can be used).
+   **Experimental, not validated:** the game freezes when more than 64 vehicles have crashed,
+   trailers included. **Let more than 64 vehicles crash**, in **Traffic waves**, patches its
+   program so that the crash goes on: the wreck farthest from it leaves the road, and its
+   money still counts
+   ([how it works](docs/high-density-experiments.md#the-patch-for-more-than-64-crashed-vehicles)).
    **Experimental, not validated:** the **track** list also offers 32 other tracks: first
    the 15 without Crash events (the M and P tracks but EU_M1_V1 and US_P2_V1, and
    AS_C1_V2), then the 18 with levels of their own, which stay as they are.
