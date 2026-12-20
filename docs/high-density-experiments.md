@@ -165,8 +165,9 @@ What it does not do:
   out of that step the ones that do not fit.
 - The money of the wrecks taken away fits up to $16.7 million for each player.
 
-Still missing (the patch is NOT VALIDATED until then): a play test by the user and a real
-console. Only one crowded level was tried, and not in Party Crash.
+The user played that level in their own PCSX2, from the same test ISO, and it worked
+(20/12/2026), so A-0006 is confirmed there. Still untried: a real console, Party Crash and
+other crowded levels.
 
 ## What experimental mode can unlock
 

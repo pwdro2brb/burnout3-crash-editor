@@ -89,7 +89,8 @@ replaced by a loaded model of the same type.
 The map has a **3D** switch: the roads are drawn with their heights (stretched ×2)
 so slopes, bridges and roads on top of each other are easier to read; right-drag turns
 the view. A red arrow marked **START** shows where the player's car starts and the way
-it faces; **Fit** frames a whole wave together with the start. The event list shows
+it faces, and a hollow one marked **2ND** the second player's, when the map is near enough
+to tell them apart; **Fit** frames a whole wave together with the start. The event list shows
 each event's level number and the levels that start at the same spot.
 
 **+ Add wave** appends an empty wave 5 s after the last one. **Export / Import waves

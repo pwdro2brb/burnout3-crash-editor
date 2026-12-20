@@ -51,8 +51,8 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
     level's intro camera (DATA/INTRO.KFS) and score camera (DATA/AFTER.KFS, found by ``level``,
     the level number 1-100) are laid along the car's road at the new place. Without it,
     ``camera_moves`` (the movers of the moves, in order) move and turn both cameras like the start.
-    ``camera_points`` (camera_paths.DrawnCameras, NOT VALIDATED) then lays the cameras it has a path
-    for through the points drawn in the editor. All three need ``level``.
+    ``camera_points`` (camera_paths.DrawnCameras) then lays the cameras it has a path for through the
+    points drawn in the editor. All three need ``level``.
 
     ``transfer`` = (track, movers) moves the level to another track first (experimental,
     resources/track_transfer.py, NOT VALIDATED): that track's file gets the level's stage, with
@@ -68,8 +68,8 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
     briefing (ASSUMPTION A-0005, confirmed by a play test).
 
     ``crash_guard`` also patches the executable so that the game goes on when more than 64
-    vehicles crash (experimental, resources/crash_guard.py, ASSUMPTION A-0006, NOT VALIDATED).
-    It is the same patch for every level, and it can be the only change.
+    vehicles crash (experimental, resources/crash_guard.py, ASSUMPTION A-0006, confirmed by a
+    play test). It is the same patch for every level, and it can be the only change.
 
     ``current`` chains several events into one export: a dict of relative path ->
     bytes already edited by earlier calls. This call starts from those bytes,

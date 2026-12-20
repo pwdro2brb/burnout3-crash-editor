@@ -205,9 +205,9 @@ editor warns about it.
 The score camera's paths are long, and the game shows only the stretch near the wrecks. In
 PCSX2, Marina Mayhem's fitted intro shows the car, the avenue and the traffic at that junction,
 and goes through nothing, written into memory and then from an ISO the editor built (the path
-of the play test went through grass, scaffolding and the ground). A fitted path can still pass
-through a building:
-the editor knows only the roads.
+of the play test went through grass, scaffolding and the ground). The user then played that ISO,
+and the cameras worked (20/12/2026). A fitted path can still pass through a building: the editor
+knows only the roads.
 
 ## Choosing how the cameras go
 

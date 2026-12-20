@@ -154,14 +154,14 @@ class NativeEventGuiTests(unittest.TestCase):
         window.guard_button.invoke()
         self.assertTrue(window.crash_guard.get())
         self.assertEqual(window.guard_note.winfo_manager(), "grid")
-        self.assertIn("NOT VALIDATED", window.guard_note.cget("text"))
+        self.assertIn("not on a console yet", window.guard_note.cget("text"))
         prepared = self.replace(ui, "prepare_changes", return_value={"SLUS_210.50": (b"old", b"new")})
         self.replace(ui, "export_iso")
         window.export(True)
         self.finish_job()
         prepared.assert_called_once_with(self.game, self.a, GROUPS, None, expected_orders=GROUPS, crash_guard=True)
         self.assertEqual(name.call_args.kwargs["initialfile"],
-                         "Burnout 3 - over 64 crashed vehicles (NOT VALIDATED) - edited.iso")
+                         "Burnout 3 - over 64 crashed vehicles - edited.iso")
         self.assertIn("More than 64 crashed vehicles · verified copy", window.status.get())
         self.swap_first_group()                          # with an edit, it goes along
         window.export(True)
@@ -169,7 +169,7 @@ class NativeEventGuiTests(unittest.TestCase):
         self.assertEqual(prepared.call_args.kwargs, {"expected_orders": GROUPS, "crashbreaker_wrecks": None,
                                                      "crash_guard": True})
         self.assertEqual(name.call_args.kwargs["initialfile"],
-                         "Grand Slam - over 64 crashed vehicles (NOT VALIDATED) - edited.iso")
+                         "Grand Slam - over 64 crashed vehicles - edited.iso")
         window.guard_button.invoke()
         self.assertEqual(window.guard_note.winfo_manager(), "")
 
@@ -430,6 +430,66 @@ class StartTabTests(NativeEventGuiTests):
         tab.remove()
         self.assertEqual(tab.grid.ramps, ())
 
+    def test_the_second_player_s_car_is_listed_drawn_and_placed(self):
+        tab = self.tab
+        grid = self.sg.place_second(self.grid, (10.0, 2.0, 36.0), self.grid.at)     # 6 units beside the first
+        tab.load(tab.event, tab.track, grid)
+        self.root.update()
+        self.assertEqual(tab.tree.get_children()[:3], ("start", "second", "pickup:0"))
+        self.assertEqual([str(v) for v in tab.tree.item("second", "values")],
+                         ["Second player's car", "A, B", "10, 2, 36"])
+        self.assertEqual(tab.warning.cget("text"), "")
+        self.assertEqual(len(tab.canvas.find_withtag("second")), 2)                  # the hollow arrow and its label
+        # A click on its arrow selects it; placed or turned, the first car stays where it is.
+        project, _ = tab._frame()
+        x, y = project(grid.second.position)
+        away = project(grid.position)
+        tab.press(Mock(x=x + (x - away[0]) / 3, y=y + (y - away[1]) / 3))
+        self.assertEqual((tab.selected, tab.tree.selection()), (("second",), ("second",)))
+        tab.place_at((10.0, 0.0, 6.0), (-20.0, 0.0, -12.0))
+        self.assertEqual((tab.grid.second.position, tab.grid.position), ((10.0, 0.0, 6.0), grid.position))
+        self.assertGreater(tab.grid.second.at[0], 0.8)                               # the first car's way
+        self.assertIn("The second player's car moved to", self.window.status.get())
+        tab.flip()
+        self.assertLess(tab.grid.second.at[0], -0.8)
+        self.assertEqual(tab.grid.at, grid.at)
+        tab.remove()
+        self.assertIn("the cars cannot be removed", self.window.status.get())
+        self.assertIsNotNone(tab.grid.second)
+        # A bad place is said under the list.
+        tab.place_at((300.0, 2.0, 30.0), (1.0, 0.0, 0.0))
+        self.assertIn("The second player's car would start 290 units from the first car", tab.warning.cget("text"))
+        # The first car takes the second one along when it is placed or turned.
+        self.pick("start")
+        with patch.object(tab, "sections", return_value=None):
+            tab.place_at((10.0, 0.0, 6.0), (20.0, 0.0, 12.0))
+        self.assertAlmostEqual(math.dist(tab.grid.second.position, (10.0, 0.0, 6.0)), 5.0, places=6)
+        self.assertIn("with the second player's car beside it", self.window.status.get())
+        self.assertEqual(tab.warning.cget("text"), "")
+        before = tab.grid.second
+        tab.flip()
+        self.assertAlmostEqual(math.dist(tab.grid.second.position, tab.grid.position), 5.0, places=6)
+        self.assertLess(sum(a * b for a, b in zip(tab.grid.second.at, before.at)), -0.99)
+        tab.reset()
+        self.assertEqual(tab.grid, grid)
+
+    def test_the_starts_are_drawn_apart_on_a_map(self):
+        from editor.start_tab import draw_starts
+        first, second = ((0.0, 0.0, 0.0), (0.0, 0.0, 1.0)), ((6.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+        canvas = self.tab.canvas
+        for scale, selected, order in ((4.0, None, ["second", "start"]), (4.0, "second", ["start", "second"]),
+                                       (0.5, None, ["start"]), (0.5, "second", ["start", "second"])):
+            with self.subTest(scale=scale, selected=selected):
+                canvas.delete("all")
+                draw_starts(canvas, lambda p: (100 + p[0] * scale, 100 - p[2] * scale), first, second,
+                            selected=selected, tags=("item",))
+                arrows = [i for i in canvas.find_all() if canvas.type(i) == "polygon"]
+                self.assertEqual([canvas.gettags(i)[1] for i in arrows], order)
+                labels = {canvas.itemcget(i, "text"): canvas.bbox(i) for i in canvas.find_all()
+                          if canvas.type(i) == "text"}
+                if len(order) > 1:                                                    # the labels do not touch
+                    self.assertLess(labels["START"][2], labels["2ND"][0])
+
     def test_copying_another_events_grid_asks_first(self):
         from editor import start_tab
         tab = self.tab
@@ -583,7 +643,8 @@ class StartTabTests(NativeEventGuiTests):
         original = window.event
         tab._fill_tracks()
         labels = list(tab._targets)
-        self.assertEqual(labels[1:], ["US_P1_V1 · Kings Of The Road Westbound (no levels)", "EU_P2_V1 (no levels)"])
+        self.assertEqual(labels[1:], ["US_P1_V1 · Kings Of The Road Westbound (no levels, one player only)",
+                                      "EU_P2_V1 (no levels, one player only)"])
         host = tt.Host(1, 0x1000, 0x4800, 0x1800)
         here = {"centre": (110.0, 3.8, 30.0), "paths": [0, 1], "used_by": ["x"], "nearest": 0.0, "label": "J0"}
         there = {"centre": (5000.0, 0.0, 0.0), "paths": [20, 21], "used_by": [], "nearest": math.inf, "label": "J0"}
@@ -613,6 +674,9 @@ class StartTabTests(NativeEventGuiTests):
             self.assertEqual(staged.call_args.args[1:], (original, "US_P1_V1"))
             self.assertIn("NOT VALIDATED", ask.call_args.args[1])
             self.assertIn("Road Rage, Burning Lap, Eliminator", ask.call_args.args[1])
+            self.assertIn(start_tab.ONE_PLAYER, ask.call_args.args[1])
+            self.assertIs(moved.call_args.kwargs["two_players"], False)
+        self.assertIn(start_tab.ONE_PLAYER, tab.warning.cget("text"))
         # The level is edited where it went: the host stage of the new track, with that track's roads.
         self.assertEqual((window.event.track, window.event.event_offset, window.event.bgd_stage_offset),
                          ("US_P1_V1", 0x4800, 0x1000))
@@ -684,7 +748,8 @@ class StartTabTests(NativeEventGuiTests):
         others = {f"k{n}": SimpleNamespace(track=track) for n, track in enumerate(("EU_C2_V1", "EU_C2_V1", "AS_C1_V1"))}
         with patch.object(window, "events", {**window.events, **others}):
             tab._fill_tracks()
-        self.assertEqual(list(tab._targets)[1:], ["US_P1_V1 (no levels)", "EU_P2_V1 (no levels)",
+        self.assertEqual(list(tab._targets)[1:], ["US_P1_V1 (no levels, one player only)",
+                                                  "EU_P2_V1 (no levels, one player only)",
                                                   "EU_C2_V1 (2 levels)", "AS_C1_V1 (1 level)"])
 
     def test_the_junctions_of_another_tracks_levels_are_marked(self):
@@ -1681,6 +1746,9 @@ class NativeModelEditTests(unittest.TestCase):
         self.assertEqual(len(items), 2)  # the arrow and its label
         arrow = window.wave_canvas.coords(items[0])
         self.assertGreater(arrow[0], arrow[2])  # the tip points to +x (right on screen)
+        with patch.object(window, "_current_starts", return_value=[window.start, ((50.0, 0.0, 45.0), (1.0, 0.0, 0.0))]):
+            window.draw_waves()                              # the second player's car, 20 units beside it
+        self.assertEqual(len(window.wave_canvas.find_withtag("second")), 2)
         window.map_3d.set(True)
         window.map_yaw, window.map_pitch = 0.0, 0.0
         window.start = ((50.0, 0.0, 25.0), (0.0, 0.0, 1.0))  # pointing straight into the screen

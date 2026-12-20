@@ -135,7 +135,7 @@ python -B scripts/editor/run_editor.py
    and drives inside the roads the game leaves open, with room ahead before the glowing
    walls that close the other roads (the note under the list names the road it takes, or
    says why no road can be used).
-   **Experimental, not validated:** the game freezes when more than 64 vehicles have crashed,
+   **Experimental:** the game freezes when more than 64 vehicles have crashed,
    trailers included. **Let more than 64 vehicles crash**, in **Traffic waves**, patches its
    program so that the crash goes on: the wreck farthest from it leaves the road, and its
    money still counts
@@ -143,11 +143,13 @@ python -B scripts/editor/run_editor.py
    **Experimental, not validated:** the **track** list also offers 32 other tracks: first
    the 15 without Crash events (the M and P tracks but EU_M1_V1 and US_P2_V1, and
    AS_C1_V2), then the 18 with levels of their own, which stay as they are.
+   The M and P tracks are for one player only: the game has
+   [no room for them in split screen](docs/event-structure.md#split-screen-has-less-room-for-a-track).
    A track takes one moved level, trams included; the level takes that track's online
    single-race stage and leaves its own track, and the export patches the game's executable
    so that Single Event loads the new track (PCSX2 still recognises the game, so its patches
    and cheats apply). Only the offline single race on such a track was checked; Road Rage,
-   Burning Lap, Eliminator and the multiplayer modes there were not, and the ISO name says
+   Burning Lap, Eliminator and the two-player races there were not, and the ISO name says
    NOT VALIDATED. In the waves tab, **Duplicate**, **Copy**
    and **Paste** copy a wave within an event or to another event of the same track.
 4. Click **Build ISO copy…**, choose the original ISO and a new file name. If you edited

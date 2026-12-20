@@ -650,6 +650,12 @@ class TransferExportTests(unittest.TestCase):
             for rel, (_before, after) in changes.items():
                 self.assertEqual((folder / rel).read_bytes(), after)
 
+    def test_the_m_and_p_tracks_are_too_big_for_split_screen(self):
+        for track, alone in (("EU_P2_V1", True), ("AS_M1_V2", True), ("US_M1_V1", True), ("AS_C1_V2", False),
+                             ("US_C3_V1", False), ("", False), ("?", False)):
+            with self.subTest(track):
+                self.assertIs(tt.one_player_only(track), alone)
+
     def test_tracks_a_level_can_move_to_and_their_names(self):
         from resources.crash_events import bgd_path
         self.assertEqual(tt.transfer_targets(self.root), ["US_P1_V1"])   # US_C1_V1 has no online race stage

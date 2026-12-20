@@ -15,7 +15,7 @@ from editor import theme, user_guide
 from editor.app_paths import home
 from editor.catalog import traffic_catalog
 from editor.camera_tools import OWN, drawn_cameras
-from editor.start_tab import StartTab
+from editor.start_tab import StartTab, draw_starts
 from resources import iso_folder, level_patch, track_transfer as tt
 from resources.crash_events import bgd_path, load_crash_events
 from resources.crash_guard import EXECUTABLE, has_crash_guard
@@ -62,7 +62,7 @@ BIG_GOALS_TEXT = (
 # ASSUMPTION A-0006 (resources/crash_guard.py): with the patched program the game goes on past 64 crashed vehicles.
 GUARD_LABEL = f"Experimental: let more than {DENSITY_CRASH} vehicles crash (patches the game's program)"
 GUARD_NOTE = ("The wreck farthest from the crash leaves the road instead of the game freezing, and its money still counts. "
-              "Every ISO you build while this is on has the patch. NOT VALIDATED: tested in PCSX2 only.")
+              "Every ISO you build while this is on has the patch. Played in PCSX2 only, not on a console yet.")
 
 
 class NativeEventsWindow(tk.Toplevel):
@@ -1592,7 +1592,7 @@ class NativeEventsWindow(tk.Toplevel):
             else:
                 wanted = [self.schedule.lane_path(l) for l in lanes]
         points = [p for pid in wanted if 0 <= pid < len(paths) for p in paths[pid]["center"]]
-        start = self._current_start()
+        start = self._current_starts()[0]
         if points and start and lane_index is None and self.map_focus != "candidate":
             points.append(list(start[0]))  # a whole wave is framed with the player's start
         return points or [p for path in paths for p in path["center"]]
@@ -1896,42 +1896,27 @@ class NativeEventsWindow(tk.Toplevel):
                                   font=(theme.FAMILY, 9, "bold"))
         self._draw_start(c, project)
         c.create_text(8, 8, anchor="nw", fill=theme.PALETTE["muted"], font=(theme.FAMILY, 8),
-                      text="● on the road   ▲ late cars enter   ○ to be added   → direction   red arrow: player start")
+                      width=max(200, c.winfo_width() - 16),
+                      text="● on the road   ▲ late cars enter   ○ to be added   → direction   red arrow: player start "
+                           "(hollow: the second player's)")
         marker = min(80, c.winfo_width() / 4)
         c.create_line(10, c.winfo_height() - 12, 10 + marker, c.winfo_height() - 12, fill=theme.PALETTE["muted"])
         c.create_text(10, c.winfo_height() - 16, anchor="sw", fill=theme.PALETTE["muted"], font=(theme.FAMILY, 8),
                       text=f"{marker / scale:.0f} units")
 
-    def _current_start(self):
-        """(position, forward) of the draft start, or of the start on disk."""
+    def _current_starts(self):
+        """(position, forward) of the player's car and of the second player's, as the draft has them, or of the
+        start on disk; None for one that is not known."""
         tab = getattr(self, "start_tab", None)
         if tab is not None and tab.grid is not None and tab.event is self.event:
-            return tab.grid.position, tab.grid.at
-        return getattr(self, "start", None)
+            return [None if car is None else (car.position, car.at) for car in (tab.grid, tab.grid.second)]
+        return [getattr(self, "start", None), None]
 
     def _draw_start(self, c, project):
-        """The player's car at the start: an arrow pointing where it drives, and a label."""
-        start = self._current_start()
-        if not start:
-            return
-        position, forward = start
-        x0, y0 = project(position)
-        ahead = [position[k] + forward[k] * 30.0 for k in range(3)]
-        x1, y1 = project(ahead)
-        dx, dy = x1 - x0, y1 - y0
-        length = math.hypot(dx, dy)
-        if length < 1e-6:  # looking straight along the car (3D view)
-            dx, dy, length = 0.0, -1.0, 1.0
-        ux, uy = dx / length, dy / length
-        tip = (x0 + ux * 14, y0 + uy * 14)
-        back = (x0 - ux * 8, y0 - uy * 8)
-        left = (back[0] - uy * 7, back[1] + ux * 7)
-        right = (back[0] + uy * 7, back[1] - ux * 7)
-        colour = theme.PALETTE["danger"]
-        c.create_polygon(*tip, *left, x0 - ux * 3, y0 - uy * 3, *right, fill=colour, outline="#ffffff",
-                         width=1.5, tags=("start",))
-        c.create_text(x0 + 10, y0 + 10, anchor="nw", text="START", fill=colour,
-                      font=(theme.FAMILY, 9, "bold"), tags=("start",))
+        """The cars at the start: arrows pointing where they drive, with a label each."""
+        first, second = self._current_starts()
+        if first:
+            draw_starts(c, project, first, second)
 
     @staticmethod
     def _arrow(c, path, project, colour):
@@ -2089,8 +2074,8 @@ class NativeEventsWindow(tk.Toplevel):
             return
         name = patches[0].title if len(patches) == 1 else f"{len(patches)} level patches"
         if (any(item.get("moved_to_track") for patch in patches for item in patch.levels)
-                or any(level_patch.SHARED_GUARD in patch.program for patch in patches)) and "NOT VALIDATED" not in name:
-            name += " (NOT VALIDATED)"   # ASSUMPTIONS A-0001 (track_transfer.py) and A-0006 (crash_guard.py)
+                and "NOT VALIDATED" not in name):
+            name += " (NOT VALIDATED)"   # ASSUMPTION A-0001 (track_transfer.py)
         dest = filedialog.asksaveasfilename(parent=self, title="Choose a new ISO file",
                                             initialdir=str(Path(original).parent), initialfile=name + ".iso",
                                             defaultextension=".iso", filetypes=[("ISO", "*.iso")])
@@ -2104,8 +2089,8 @@ class NativeEventsWindow(tk.Toplevel):
 
         def done(result):
             lines = "\n".join(f"{item['level']}. {item['title']}"
-                              + (f" (moved to {item['moved_to_track']}, NOT VALIDATED)"
-                                 if item.get("moved_to_track") else "") for item in result["levels"])
+                              + (f" ({mark})" if (mark := level_patch.moved_mark(item)) else "")
+                              for item in result["levels"])
             if level_patch.SHARED_GUARD in result["program"]:
                 lines = f"{lines}\n{level_patch.GUARD_LINE}".strip()
             self.status.set(f"Verified copy at {dest}")
@@ -2526,11 +2511,11 @@ class NativeEventsWindow(tk.Toplevel):
             name = ("Burnout 3" if alone else event.title.strip() if len(jobs) == 1 else f"{len(jobs)} events")
             marks = []
             if any("transfer" in p[2] for _e, _d, p in jobs):
-                marks.append("moved to another track")   # ASSUMPTION A-0001 (track_transfer.py)
+                marks.append("moved to another track (NOT VALIDATED)")   # ASSUMPTION A-0001 (track_transfer.py)
             if guard:
-                marks.append(f"over {DENSITY_CRASH} crashed vehicles")      # ASSUMPTION A-0006 (crash_guard.py)
+                marks.append(f"over {DENSITY_CRASH} crashed vehicles")
             if marks:
-                name += f" - {', '.join(marks)} (NOT VALIDATED)"
+                name += f" - {', '.join(marks)}"
             dest = filedialog.asksaveasfilename(parent=self, title="Choose a new ISO file", initialdir=game.parent,
                     initialfile=name + " - edited.iso", defaultextension=".iso",
                     filetypes=[("ISO", "*.iso")])

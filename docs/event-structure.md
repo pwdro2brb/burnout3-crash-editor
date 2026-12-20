@@ -299,7 +299,9 @@ Until December 2026 a move took the junction nearest the pickups to the chosen o
 the 100 levels that junction lies behind the car's start, and in others the crash happens on
 a road after it, so the parts of the level came apart. In the user's play test of 18/12/2026,
 the cars of Shut Up and Jump (level 6) moved to AS_M1_V2 J4 were very far from the player: its
-queue stood 690 to 720 units from the car's start, and 205 to 234 in the original.
+queue stood 690 to 720 units from the car's start, and 205 to 234 in the original. The user
+then played six levels moved by the rule below (3, 6, 11, 15, 18 and 19), and they worked
+(20/12/2026).
 
 `relocate.own_place` now picks the place: a junction, or the spot of a road
 ([`road_spot`](#road-spots-and-recreated-lanes)), that lies ahead of the car and within 300
@@ -324,16 +326,78 @@ it in at least half of their moves.
 
 ### The second player's start in a moved level
 
-Known problem, not fixed yet. Transform 1 of resource 0 is where the second player's car
-starts in Team Crush and Double Impact. In the 100 original levels it stands beside the first
-car (5 to 29 units to the side, 6.3 or less in half of them, and about level with it), on the
-next lane. A move keeps that distance and side, whatever is there: in 399 sampled moves
-the second car stood outside the roads the game leaves open 96 times, and more than 6 units
-from the middle of every lane 103 times (3 of the 100 originals do).
+Team Crush and Double Impact start the second player's car at transform 1 of resource 0
+(transforms 2 to 5 repeat it in all 100 levels). Single Event and the World Tour have one car
+and do not use it. Up to v1.3.0 a move only kept its distance and side from the first car,
+whatever was there: in Marina Mayhem moved to AS_C1_V2 J9 it stood on the other carriageway,
+and the traffic hit it 2 seconds after the start (19/12/2026, hidden PCSX2).
 
-In Marina Mayhem moved to AS_C1_V2 J9, the second car stood on the other carriageway and the
-traffic hit it 2 seconds after the start (19/12/2026, hidden PCSX2). Single Event and the
-World Tour have one car and do not use that start.
+In the 100 original levels the second car:
+
+- stands beside the first one, 4.9 to 29.4 units away (6.3 or less in half of them), at most 6
+  units behind it and 3.6 ahead, at its height and facing its way;
+- is on a traffic lane in 95 of them: 51 on one that runs its way, 44 on one that runs the
+  other way;
+- is inside the roads the game leaves open, where the race route runs its way; 97 have 45 units
+  of straight road ahead (the other three 34 to 36), and in 97 no wall stands between the cars;
+- has no vehicle standing within 18 units, nor less than 27 ahead on its line, and the first
+  one that drives through its place comes after 11 seconds.
+
+`scripts/resources/second_start.py` now looks for such a place: the nearest lane beside the car
+that keeps those rules, then the road beside it, and last the car's own lane, a little ahead.
+Asked about the 100 originals without seeing their second car, it finds a place that keeps every
+rule in all of them, within 3 units of the game's own in 75. The same 399 sampled moves:
+
+| | Before | Now |
+| --- | --- | --- |
+| Second car outside the roads the game leaves open | 96 | 0 |
+| More than 6 units from the middle of every lane | 103 | 0 |
+| A vehicle standing within 12 units of it | 3 | 0 |
+| Any of the rules above broken | not counted | 0 |
+
+The test ISO of 20/12/2026 has ten levels moved by the editor, eight of them to C tracks. It
+was driven in a hidden PCSX2 with two cars, each on its own pad (20/12/2026). In Team Crush the
+eight levels on C tracks loaded. Both cars started within 0.05 units of their planned places, on
+the road, and nothing hit either before it set off. Both drove into the junction, and the first
+crash came 8.6 to 14.4 seconds after the start. Double Impact loaded and played the same way in
+levels 3 and 36. In Marina Mayhem the second car now starts 6 units beside the first, on lane
+P22 of the same carriageway, and nothing hits it.
+
+The Start and pickups tab shows the second car with a hollow arrow (**2ND**) and places or
+turns it like the first one. Moving the first car puts the second beside it again, and the tab
+warns about a second car that breaks the rules.
+
+### Split screen has less room for a track
+
+Two players cannot play a level on the M and P tracks, the long race tracks without Crash
+events: the game stops on the loading screen of Team Crush, and Double Impact lays out its memory
+the same way.
+
+The game lays out its memory in one of three ways (`FUN_00222650`; the one in use is the word at
+`0x1D6E204`): 0 in the menus, 1 with one player and 2 in split screen (`FUN_0013cc70`, the only
+caller that asks for it). Both put the track's scenery, `STATIC.DAT`, at `0x1015880`. With one
+player it has `0x780000` bytes there, and in split screen only `0x580000`, with the buffers of
+the streamed sections right after it. The game reads the file without looking at its size.
+
+| Tracks | `STATIC.DAT` | In split screen |
+| --- | --- | --- |
+| the 20 C tracks, which hold all the Crash levels | `0x400000` to `0x560000` bytes | fits |
+| the 16 M and P tracks | `0x6A0000` to `0x780000` bytes | too big |
+
+Levels 7 (on US_M1_V2) and 34 (on EU_P2_V1) of that ISO stopped on the loading screen of Team
+Crush, with the memory laid out for split screen (20/12/2026, hidden PCSX2). In level 7 the first
+`0x580000` bytes of the scenery in memory matched the file at 96 %, and nothing past them did. In
+levels 3 and 26, which loaded, 97 % matched, and their files end before that point. With one
+player, Single Event loaded both: level 7's car started on its road and crashed at 10 seconds,
+and level 34's drove 389 units along its road. The game's own menus agree. With the same profile,
+Single Event > Race offers the M and P tracks (Lakeside Getaway, Kings of the Road, Frozen Peak,
+Tropical Drive and others), while the Race of the Multiplayer menu offers only the 20 C tracks.
+Party Crash plays one player at a time, on the whole screen; it was not tried with a moved level.
+
+So the editor marks those tracks **one player only**: 14 of the 33 that it offers (all but
+AS_C1_V2 of the ones without Crash events). Single Event and the World Tour have room for every
+track. Making the M and P tracks fit would take 2 MB from the buffers of the streamed sections;
+that was not tried.
 
 ### Road spots and recreated lanes
 
@@ -381,7 +445,9 @@ That is 17 of the 18 levels: the editor now refuses level 14's old place, too ne
 
 The game's levels never have a standing vehicle within 12 units of the car's start in a
 wave that starts with the event (none of 1,357), so a move leaves out any vehicle that
-would stand there; before, 53 of the sampled moves below put one there.
+would stand there; before, 53 of the sampled moves below put one there. Since 20/12/2026 it
+also leaves out one that would stand less than 27 units ahead of either player's car, on its
+line: the game's levels have none there either.
 
 `.investigations/event-places/artifacts/lane_recreation_check.py` compared this with the
 previous rule on every level (up to 8 junctions and 4 road spots of its track each) and on
@@ -502,7 +568,7 @@ P1_V2, P2_V2) that stage's traffic block is its own: no other stage uses it and 
 none of the race-traffic tables of the file header. The generic keys appear in no other
 data file and not in the executable. The working assumption is that offline play never
 loads that stage (A-0001). The offline single race on an edited track still asked for
-`OFFSGRCF` and ran; Road Rage, Burning Lap, Eliminator and multiplayer were not tried
+`OFFSGRCF` and ran; Road Rage, Burning Lap, Eliminator and the two-player races were not tried
 (U-0010).
 
 `scripts/resources/track_transfer.py` builds the level there:
@@ -540,8 +606,9 @@ executable on the disc, did the same: T-boned loaded Continental Run and played 
 results (8 vehicles), and Heavy Hitter (moved within its own track) kept its track. The
 World Tour works too: Marina Mayhem, moved from US_C1_V2 to AS_C1_V2, loaded the new track
 from there and played to the crash (19/12/2026, hidden PCSX2); the World Tour's map still
-shows the level at its old place. Team Crush loaded its new track too, but the
-[second player's start](#the-second-players-start-in-a-moved-level) is not solved.
+shows the level at its old place. Team Crush loads the new track too, with
+[both cars on its road](#the-second-players-start-in-a-moved-level), except on the M and P
+tracks, which are [too big for split screen](#split-screen-has-less-room-for-a-track).
 
 An earlier run, with the test ISO `Track transfer test 1 - levels 3 and 1` and no patch,
 was read as Trailer Trash on US_P1_V1 and Marina Mayhem on US_M1_V1 reaching the results.
@@ -580,7 +647,8 @@ slot keeps its name in the menus). With what is known now:
 - **New level on another track**, with or without Crash events of its own: works in the
   emulator as a research prototype
   ([above](#a-crash-level-on-a-race-only-track-research-prototype)); the editor offers it as
-  an experiment (NOT VALIDATED: the other offline modes on such a track are untested).
+  an experiment (NOT VALIDATED: the other offline modes on such a track are untested), and the
+  M and P tracks are for one player only.
 - **Still unknown** (open questions in the ledger): what the rest of resource 3 holds
   (its distance and index tables) and whether the walls are exactly the edges of the
   corridors that are not closed (A-0003); whether the four race gates at resource 0

@@ -23,9 +23,11 @@ Each start transform also holds, at +0x40, the streaming section the car starts 
 (resources/stream_sections.py): the game loads the map around that section. Moving
 the start into another section without changing it leaves the car above an empty map,
 which is what a play test of levels moved to new junctions showed. ``section`` is that
-number; writing a grid moves transforms 1-5 along with transform 0 (in every event the
-five share one point, 5 to 29 units from the car) and, when the start changes section,
-writes the new section into all six.
+number; when the start changes section, writing a grid writes the new section into all six.
+
+Transform 1 is where the **second player's car** starts in Team Crush and Double Impact
+(``second``); in every event transforms 2-5 repeat it. ``place_start`` carries it along with
+the first car; resources/second_start.py finds it a place on the road of a new start.
 """
 from __future__ import annotations
 
@@ -77,6 +79,15 @@ class Ramp:
 
 
 @dataclass(frozen=True)
+class Car:
+    """Where a car starts: the rows of its transform."""
+    right: Vector
+    up: Vector
+    at: Vector
+    position: Vector
+
+
+@dataclass(frozen=True)
 class StartGrid:
     right: Vector
     up: Vector
@@ -85,6 +96,7 @@ class StartGrid:
     pickups: tuple[Pickup, ...] = ()
     ramps: tuple[Ramp, ...] = field(default_factory=tuple)
     section: int = 0
+    second: Car | None = None   # the second player's car (None: not read, it goes along with the first)
 
     def in_mode(self, mode: int = NORMAL_MODE) -> tuple[Pickup, ...]:
         return tuple(p for p in self.pickups if p.modes & mode)
@@ -99,6 +111,16 @@ def _resource(data: bytes, descriptor: int) -> tuple[int, int]:
 
 def _vec(data, offset) -> Vector:
     return tuple(float(v) for v in struct.unpack_from("<3f", data, offset))
+
+
+def _car(data, offset) -> Car:
+    """The transform at ``offset``."""
+    return Car(*(_vec(data, offset + row * 0x10) for row in range(4)))
+
+
+def _faces(car) -> bool:
+    """Whether the car's direction is a valid vector."""
+    return 0.5 < math.sqrt(sum(v * v for v in car.at)) < 2.0
 
 
 def read_grid(data: bytes, descriptor: int) -> StartGrid:
@@ -120,8 +142,9 @@ def read_grid(data: bytes, descriptor: int) -> StartGrid:
         entry = end + k * RAMP_SIZE
         ramp_list.append(Ramp(_vec(r, entry), _vec(r, entry + 0x10), _vec(r, entry + 0x20), _vec(r, entry + 0x30),
                               struct.unpack_from("<I", r, entry + 0x40)[0]))
+    second = _car(r, TRANSFORM_SIZE)
     return StartGrid(_vec(r, 0x00), _vec(r, 0x10), _vec(r, 0x20), _vec(r, 0x30), tuple(pickups), tuple(ramp_list),
-                     struct.unpack_from("<I", r, SECTION)[0])
+                     struct.unpack_from("<I", r, SECTION)[0], second if _faces(second) else None)
 
 
 def _finite(vector, what):
@@ -130,10 +153,13 @@ def _finite(vector, what):
 
 
 def validate(grid: StartGrid) -> None:
-    for vector, what in ((grid.right, "start"), (grid.up, "start"), (grid.at, "start"), (grid.position, "start")):
-        _finite(vector, what)
-    if not 0.5 < math.sqrt(sum(v * v for v in grid.at)) < 2.0:
-        raise ValueError("The start direction is not a valid vector.")
+    for car, what in ((grid, "start"), (grid.second, "second car's start")):
+        if car is None:
+            continue
+        for vector in (car.right, car.up, car.at, car.position):
+            _finite(vector, what)
+        if not _faces(car):
+            raise ValueError(f"The {what} direction is not a valid vector.")
     if not isinstance(grid.section, int) or not 0 <= grid.section < 256:
         raise ValueError("The start's streaming section must be a number from 0 to 255.")
     for pickup in grid.pickups:
@@ -157,6 +183,19 @@ def validate(grid: StartGrid) -> None:
         raise ValueError("The pickups and ramps do not fit in the event's start grid (0x800 bytes).")
 
 
+def carried(car: Car, old: StartGrid, new: StartGrid) -> Car:
+    """``car`` in the same place relative to the first car (turned about the vertical) when the start ``old``
+    becomes the start ``new``."""
+    turn = math.atan2(new.at[0], new.at[2]) - math.atan2(old.at[0], old.at[2])
+    cos_t, sin_t = math.cos(turn), math.sin(turn)
+
+    def turned(vector):
+        return vector[0] * cos_t + vector[2] * sin_t, vector[1], -vector[0] * sin_t + vector[2] * cos_t
+
+    place = turned(tuple(a - b for a, b in zip(car.position, old.position)))
+    return Car(turned(car.right), turned(car.up), turned(car.at), tuple(a + b for a, b in zip(place, new.position)))
+
+
 def write_grid(data: bytes, descriptor: int, grid: StartGrid) -> bytes:
     """Track file whose event uses ``grid``; the other bytes of resource 0 are kept."""
     validate(grid)
@@ -164,31 +203,21 @@ def write_grid(data: bytes, descriptor: int, grid: StartGrid) -> bytes:
     result = bytearray(data)
     base = offset
     old = read_grid(data, descriptor)
-    for row, vector in enumerate((grid.right, grid.up, grid.at, grid.position)):
-        struct.pack_into("<3f", result, base + row * 0x10, *vector)
-    if (old.right, old.at, old.position) != (grid.right, grid.at, grid.position):
-        # Transforms 1-5 keep their place relative to transform 0 (turned about the vertical).
-        old_angle = math.atan2(old.at[0], old.at[2])
-        turn = math.atan2(grid.at[0], grid.at[2]) - old_angle
-        cos_t, sin_t = math.cos(turn), math.sin(turn)
 
-        def moved(vector, translate):
-            x, y, z = vector
-            if translate:
-                x, z = x - old.position[0], z - old.position[2]
-            x, z = x * cos_t + z * sin_t, -x * sin_t + z * cos_t
-            if translate:
-                x, z, y = x + grid.position[0], z + grid.position[2], y - old.position[1] + grid.position[1]
-            return x, y, z
+    def write_car(k, car):
+        for row, vector in enumerate((car.right, car.up, car.at, car.position)):
+            struct.pack_into("<3f", result, base + k * TRANSFORM_SIZE + row * 0x10, *vector)
 
+    write_car(0, grid)
+    if grid.second is not None:
+        if grid.second != old.second:
+            for k in range(1, TRANSFORMS):   # transforms 2-5 repeat the second car's, as in every event
+                write_car(k, grid.second)
+    elif (old.right, old.at, old.position) != (grid.right, grid.at, grid.position):
         for k in range(1, TRANSFORMS):
-            entry = base + k * TRANSFORM_SIZE
-            rows = [struct.unpack_from("<3f", data, entry + row * 0x10) for row in range(4)]
-            for row in range(3):
-                struct.pack_into("<3f", result, entry + row * 0x10, *moved(rows[row], False))
-            struct.pack_into("<3f", result, entry + 0x30, *moved(rows[3], True))
+            write_car(k, carried(_car(data, base + k * TRANSFORM_SIZE), old, grid))
     if grid.section != old.section:
-        # Each transform holds the section of its own spot (Danger Zone's back slots sit in the
+        # Each transform holds the section of its own spot (Danger Zone's second car sits in the
         # neighbouring section); a moved start gets its new section in all six, all in the
         # streamed window around it.
         for k in range(TRANSFORMS):
@@ -210,7 +239,8 @@ def write_grid(data: bytes, descriptor: int, grid: StartGrid) -> bytes:
     struct.pack_into("<I", result, base + PICKUP_COUNT, len(grid.pickups))
     struct.pack_into("<I", result, base + RAMP_COUNT, len(grid.ramps))
     result = bytes(result)
-    if _rounded(read_grid(result, descriptor)) != _rounded(grid):
+    back = _rounded(read_grid(result, descriptor))
+    if (back if grid.second is not None else replace(back, second=None)) != _rounded(grid):
         raise ValueError("Re-reading the start grid did not match the request.")
     return result
 
@@ -221,7 +251,8 @@ def _rounded(grid: StartGrid) -> StartGrid:
     return StartGrid(f(grid.right), f(grid.up), f(grid.at), f(grid.position),
                      tuple(replace(p, position=f(p.position)) for p in grid.pickups),
                      tuple(Ramp(f(r.right), f(r.up), f(r.at), f(r.position), r.variant) for r in grid.ramps),
-                     grid.section)
+                     grid.section,
+                     None if (c := grid.second) is None else Car(f(c.right), f(c.up), f(c.at), f(c.position)))
 
 
 def _unit(vector):
@@ -254,6 +285,7 @@ def place_start(grid: StartGrid, point, direction, sections=None) -> StartGrid:
 
     With ``sections`` (resources.stream_sections.read_sections of the track) the
     streaming section follows the new position, so the game loads the map there.
+    The second player's car keeps its place beside the first.
     """
     right, up, at = frame(direction, level=True)
     position = tuple(float(v) for v in point)
@@ -261,7 +293,22 @@ def place_start(grid: StartGrid, point, direction, sections=None) -> StartGrid:
     if sections:
         from resources.stream_sections import nearest_section
         section = nearest_section(sections, position)
-    return replace(grid, right=right, up=up, at=at, position=position, section=section)
+    return _with_second(grid, replace(grid, right=right, up=up, at=at, position=position, section=section))
+
+
+def _with_second(old: StartGrid, new: StartGrid) -> StartGrid:
+    """``new`` with the second player's car of ``old`` carried along with the first."""
+    return new if old.second is None else replace(new, second=carried(old.second, old, new))
+
+
+def turn_around(grid: StartGrid) -> StartGrid:
+    """The car starts facing the other way, and the second player's with it, on its other side."""
+    return _with_second(grid, replace(grid, right=tuple(-v for v in grid.right), at=tuple(-v for v in grid.at)))
+
+
+def place_second(grid: StartGrid, point, direction) -> StartGrid:
+    """The second player's car starts at ``point`` (a road point) facing ``direction`` (kept level)."""
+    return replace(grid, second=Car(*frame(direction, level=True), tuple(float(v) for v in point)))
 
 
 def place_pickup(pickup: Pickup, point) -> Pickup:

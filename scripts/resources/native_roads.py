@@ -127,3 +127,35 @@ def point_at_distance(path: dict, distance: float):
             t = 0.0 if span <= 0 else (distance - table[k - 1]) / span
             return [a + (b - a) * t for a, b in zip(centers[k - 1], centers[k])]
     return list(centers[-1])
+
+
+def path_geometry(path: dict):
+    """(centre points, their distances along the road) of a path."""
+    return path.get('control_centers') or [], path.get('control_distances') or []
+
+
+def project(path: dict, point):
+    """(distance along ``path``, horizontal gap, unit direction) of the point of ``path`` nearest ``point``."""
+    centers, distances = path_geometry(path)
+    best = None
+    for k in range(len(centers) - 1):
+        a, b = centers[k], centers[k + 1]
+        dx, dz = b[0] - a[0], b[2] - a[2]
+        length2 = dx * dx + dz * dz
+        if length2 <= 1e-12:
+            continue
+        t = max(0.0, min(1.0, ((point[0] - a[0]) * dx + (point[2] - a[2]) * dz) / length2))
+        gap = math.hypot(a[0] + t * dx - point[0], a[2] + t * dz - point[2])
+        if best is None or gap < best[1]:
+            length = math.sqrt(length2)
+            best = (distances[k] + t * (distances[k + 1] - distances[k]), gap, (dx / length, dz / length))
+    return best
+
+
+def direction_at(path: dict, distance: float):
+    """The unit direction ((dx, dz)) a path runs at ``distance`` along it."""
+    a = point_at_distance(path, distance - 2.0)
+    b = point_at_distance(path, distance + 2.0)
+    dx, dz = b[0] - a[0], b[2] - a[2]
+    length = math.hypot(dx, dz) or 1.0
+    return dx / length, dz / length

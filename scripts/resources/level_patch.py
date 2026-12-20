@@ -553,7 +553,16 @@ def load_patch(path: Path) -> Patch:
     return patch_from_dict(data)
 
 
-GUARD_LINE = "The game's program: more than 64 vehicles can crash (NOT VALIDATED)"
+GUARD_LINE = "The game's program: more than 64 vehicles can crash"
+
+
+def moved_mark(item) -> str:
+    """What the list of a patch's levels says of one that is on another track ("" for the rest)."""
+    track = item.get("moved_to_track")
+    if not track:
+        return ""
+    alone = "one player only, " if tt.one_player_only(str(track)) else ""
+    return f"moved to {track}, {alone}NOT VALIDATED"
 
 
 def describe(patch: Patch) -> str:
@@ -561,7 +570,7 @@ def describe(patch: Patch) -> str:
     lines = []
     for item in patch.levels:
         line = f"{item.get('level', '?')}. {item.get('title', '')}"
-        marks = [f"moved to {item['moved_to_track']}, NOT VALIDATED"] if item.get("moved_to_track") else []
+        marks = [moved_mark(item)] if moved_mark(item) else []
         if item.get("big_goals"):
             marks.append(f"goals above ${gt.MAX_GOAL:,}")
         if marks:

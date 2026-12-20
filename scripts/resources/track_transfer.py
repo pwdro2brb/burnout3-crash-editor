@@ -2,10 +2,11 @@
 
 Status: in PCSX2, Single Event > Crash loaded level 65 (T-boned) moved to Continental Run
 (EU_P2_V1) on that track and it played, first with the executable patch below written into
-memory and then from a test ISO built by the editor with the patched executable. The
-multiplayer Crash setup and the World Tour were not run with a moved level, and ASSUMPTION
-A-0001 below is still open for the other offline modes, so the editor offers it ("Move the
-whole level", another track) as an experimental move with those warnings. (An earlier run, Trailer Trash and Marina
+memory and then from a test ISO built by the editor with the patched executable. The user has
+played levels moved to other tracks in four test ISOs since, and a moved level also loads its
+new track from the World Tour, Team Crush and Double Impact. ASSUMPTION A-0001 below is still
+open for the other offline modes, so the editor offers it ("Move the whole level", another
+track) as an experimental move with those warnings. (An earlier run, Trailer Trash and Marina
 Mayhem without the patch, was misread as loading the new tracks: without it Single Event loads
 the level's own track, as a play test of level 65 showed.)
 
@@ -42,6 +43,9 @@ The level's two cameras (resources/camera_paths.py): the intro (DATA/INTRO.KFS, 
 event key) and the score screen's camera (DATA/AFTER.KFS, found by the level number). follow_rail
 lays them along the car's road at the new place from the plan's camera rail, as the editor's Move
 does; move_camera moves and turns the old paths instead (the test transfers did that).
+
+Only one player can play a level on the M and P tracks (``one_player_only``): in split screen the game keeps
+less memory for a track's scenery than theirs needs, and it stops on the loading screen.
 
 For the editor: ``transfer_targets`` lists the tracks a level can go to, ``variant_names`` their
 route names (from the executable's track table), ``staged_track`` builds the new track's file
@@ -83,6 +87,7 @@ GROUP_RECORD = struct.Struct("<Q4I")
 GROUP_AUX = (100, 0, 1, 0)
 PHYSICAL_ORDER = (0, 1, 3, 4, 2, 5)
 GATES = 0x1E0                   # resource 0: four 0x20-byte race gates (point, radius, direction)
+SPLIT_SCREEN_ROOM = 0x580000    # bytes the game keeps for STATIC.DAT in split screen; 0x780000 with one player
 EXECUTABLE = "SLUS_210.50"
 VARIANTS, VARIANT_LABELS, VARIANT_COUNT = 0x3CC560, 0x3CC680, 36   # its track table: identifiers, then labels
 PRGDATA = "DATA/PRGDATA.BIN"
@@ -291,8 +296,8 @@ def retarget_slot(stagehed: bytes, prgdata: bytes, old_pair: tuple[int, int], tr
 
 
 # The executable patch (ASSUMPTION A-0002, confirmed in PCSX2: from the editor's test ISOs it made
-# Single Event > Crash, and Team Crush for the multiplayer Crash setup, load a moved level's new
-# track; Double Impact and Party Crash were not run with one).
+# Single Event > Crash, and Team Crush and Double Impact for the multiplayer Crash setup, load a
+# moved level's new track; Party Crash was not run with one).
 #
 # Single Event's Crash menu (FUN_003c9340), the multiplayer Crash setup (FUN_0030be20) and other
 # menus ask FUN_003e8fc0 for an event's track, and that function makes it out of the key's own
@@ -453,6 +458,17 @@ def transfer_targets(root) -> list[str]:
             continue
         targets.append(track)
     return targets
+
+
+def one_player_only(track: str) -> bool:
+    """Whether ``track`` is too big for split screen (Team Crush and Double Impact): the M and P tracks are.
+
+    The game lays out its memory for one player or for two (FUN_00222650; split screen always takes the second
+    layout, FUN_0013cc70), and the second leaves SPLIT_SCREEN_ROOM for the track's scenery. STATIC.DAT is read
+    without looking at its size: the C tracks' fit (at most 0x560000 bytes), and the 16 M and P tracks', which have
+    no Crash levels, do not (0x6A0000 to 0x780000). Two levels moved to such tracks stopped on the loading screen
+    of Team Crush in PCSX2, with the end of the scenery overwritten by the streamed sections."""
+    return re.match(r"(US|EU|AS)_[MP]", track) is not None
 
 
 def staged_track(root, event, track: str, target: bytes | None = None) -> tuple[bytes, Host]:
