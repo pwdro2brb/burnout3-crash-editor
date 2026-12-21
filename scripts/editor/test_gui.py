@@ -883,7 +883,7 @@ class ExperimentalPlacementTests(unittest.TestCase):
 
     def test_map_world_conversion_matches_displayed_axes_and_rejects_invalid_view(self):
         self.assertEqual(gui.map_to_world((100, 200, 100), 500, 400, 250, 200), (100, 200))
-        self.assertEqual(gui.map_to_world((100, 200, 100), 500, 400, 285, 165), (110, 210))
+        self.assertEqual(gui.map_to_world((100, 200, 100), 500, 400, 285, 165), (90, 210))   # (X grows to the left)
         for view, width, height in [((0, 0, 0), 500, 400), ((0, 0, 10), 40, 400),
                                      ((0, 0, 10), 500, 50), ((float('nan'), 0, 10), 500, 400)]:
             with self.subTest(view=view, width=width, height=height), self.assertRaises(ValueError):
@@ -898,7 +898,7 @@ class ExperimentalPlacementTests(unittest.TestCase):
         app._draw_traffic, app._update_controls = Mock(), Mock()
         app.controller = types.SimpleNamespace(add_at=Mock())
         app._map_select(types.SimpleNamespace(x=285, y=165))
-        self.assertEqual(app._target_point(), (110, 210))
+        self.assertEqual(app._target_point(), (90, 210))
         self.assertFalse(app.marking_position)
         app.table.selection_set.assert_not_called()
         app.controller.add_at.assert_not_called()
@@ -1027,15 +1027,15 @@ class RouteAndSpeedTests(unittest.TestCase):
         self.assertEqual(app.map_canvas.create_oval.call_count,0)
         coordinates=app.map_canvas.create_polygon.call_args.args
         self.assertTrue(all(isinstance(value,(float,int)) for value in coordinates))
-        self.assertAlmostEqual(coordinates[0],250-100*350/240)
+        self.assertAlmostEqual(coordinates[0],250+100*350/240)
         self.assertEqual(app.map_hits,[])
 
-    def test_route_arrow_uses_increasing_world_x_and_not_an_inverted_screen_direction(self):
+    def test_route_arrow_follows_the_path_with_world_x_growing_to_the_left(self):
         app=self.map_app()
         app._draw_traffic()
         arrow=next(call for call in app.map_canvas.create_line.call_args_list
                    if call.kwargs.get('arrow')==gui.tk.LAST)
-        self.assertLess(arrow.args[0],arrow.args[2])
+        self.assertGreater(arrow.args[0],arrow.args[2])
         self.assertEqual(arrow.args[1],arrow.args[3])
         self.assertNotIn('dash',arrow.kwargs)
 
@@ -1287,7 +1287,7 @@ class RouteAndSpeedTests(unittest.TestCase):
         app._draw_traffic=Mock()
         app._map_pan_start(types.SimpleNamespace(x=250,y=200))
         app._map_pan(types.SimpleNamespace(x=285,y=235))
-        self.assertEqual(app.map_view,(90,210,100))
+        self.assertEqual(app.map_view,(110,210,100))
         self.assertIsNone(app._target_point())
         self.assertEqual(app.map_hits,[])
         app._map_pan_end()

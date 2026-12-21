@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from editor import gui, native_events_ui as ui
+from editor.test_map_view import on_the_right
 from resources.crash_events import CrashEvent, bgd_path
 from resources.native_traffic import read_groups
 
@@ -813,6 +814,28 @@ class StartTabTests(NativeEventGuiTests):
         (self.game / cam.INTRO).write_bytes(camera_file(((key, line, 0.0),)))
         (self.game / cam.AFTER).write_bytes(camera_file(((cam.after_key(number), line, 20.0),)))
         return cam
+
+    def test_the_map_is_no_mirror_image_of_the_road(self):
+        from dataclasses import replace
+        tab = self.tab
+        project, scale = tab._frame()
+        cx, cz, _span = tab.view
+        for forward in ((0.0, 0.0, 1.0), (1.0, 0.0, 0.0), (-0.6, 0.0, 0.8)):
+            self.assertTrue(on_the_right(project, forward, at=(cx + 5.0, 0.0, cz - 8.0)))
+        x, z = tab.map_point(*project((cx + 12.0, 3.0, cz - 7.0)))        # and back
+        self.assertAlmostEqual(x, cx + 12.0)
+        self.assertAlmostEqual(z, cz - 7.0)
+        held = project((cx, 0.0, cz))
+        self.click(*held, to=(held[0] + 30, held[1] + 12))                # a drag holds the map
+        self.assertAlmostEqual(tab._frame()[0]((cx, 0.0, cz))[0], held[0] + 30)
+        self.assertAlmostEqual(tab._frame()[0]((cx, 0.0, cz))[1], held[1] + 12)
+        self.assertEqual(tab._frame()[1], scale)
+        # A ramp is a triangle that points where it is driven up: X is to the left of the screen.
+        ramp = replace(tab.grid.ramps[0], at=(1.0, 0.0, 0.0), right=(0.0, 0.0, -1.0), up=(0.0, 1.0, 0.0))
+        tab.grid = replace(tab.grid, ramps=(ramp, *tab.grid.ramps[1:]))
+        tab.draw()
+        tip, (x, _y) = tab.canvas.coords(tab.canvas.find_withtag("ramp:0")[0])[:2], tab._frame()[0](ramp.position)
+        self.assertLess(tip[0], x - 5)
 
     def click(self, x, y, to=None):
         self.tab.press(Mock(x=x, y=y))
@@ -1734,6 +1757,41 @@ class NativeModelEditTests(unittest.TestCase):
         tilted, _ = window._map_frame()
         self.assertLess(tilted([50, 40, 25])[1], tilted([50, 0, 25])[1])
 
+    def test_the_lane_map_is_no_mirror_image_of_the_road(self):
+        import math
+        window = self.window
+        window.roads = {"path_count": 1, "paths": [{"center": [[0, 0, 0], [100, 0, 50]]}]}
+        window.wave_canvas.configure(width=300, height=200)
+        self.root.update()
+        window.map_view, window.map_cy = (50.0, 25.0, 120.0), 0.0
+        self.assertTrue(on_the_right(window._map_frame()[0]))
+        window.map_3d.set(True)
+        for window.map_yaw in (-2.0, 0.0, 0.6, 3.0):
+            for window.map_pitch in (0.3, 0.75, math.pi / 2):
+                self.assertTrue(on_the_right(window._map_frame()[0], at=(40.0, 0.0, 30.0)))
+
+    def test_what_a_drag_or_the_wheel_holds_stays_under_the_pointer(self):
+        import math
+        window = self.window
+        window.roads = {"path_count": 1, "paths": [{"center": [[0, 0, 0], [100, 0, 50]]}]}
+        window.wave_canvas.configure(width=300, height=200)
+        self.root.update()
+        point = [64.0, 0.0, 31.0]
+        for turned, yaw, pitch in ((False, 0.0, 0.0), (True, 0.6, 0.75), (True, -2.2, math.pi / 2)):
+            window.map_view, window.map_cy = (50.0, 25.0, 120.0), 0.0
+            window.map_3d.set(turned)
+            window.map_yaw, window.map_pitch = yaw, pitch
+            x, y = window._map_frame()[0](point)
+            window.map_press(Mock(x=x, y=y))
+            window.map_motion(Mock(x=x + 40, y=y - 25))
+            self.assertAlmostEqual(window._map_frame()[0](point)[0], x + 40, places=6)
+            self.assertAlmostEqual(window._map_frame()[0](point)[1], y - 25, places=6)
+            window.map_release(Mock(x=x + 40, y=y - 25))
+            if not turned:                                     # (the 3D view zooms on its centre)
+                window.map_zoom(Mock(x=x + 40, y=y - 25, delta=120))
+                self.assertAlmostEqual(window._map_frame()[0](point)[0], x + 40, places=6)
+                self.assertAlmostEqual(window._map_frame()[0](point)[1], y - 25, places=6)
+
     def test_player_start_is_drawn_on_the_map(self):
         import math
         window = self.window
@@ -1745,7 +1803,7 @@ class NativeModelEditTests(unittest.TestCase):
         items = window.wave_canvas.find_withtag("start")
         self.assertEqual(len(items), 2)  # the arrow and its label
         arrow = window.wave_canvas.coords(items[0])
-        self.assertGreater(arrow[0], arrow[2])  # the tip points to +x (right on screen)
+        self.assertLess(arrow[0], arrow[2])  # the tip points to +x (left on screen: editor/map_view.py)
         with patch.object(window, "_current_starts", return_value=[window.start, ((50.0, 0.0, 45.0), (1.0, 0.0, 0.0))]):
             window.draw_waves()                              # the second player's car, 20 units beside it
         self.assertEqual(len(window.wave_canvas.find_withtag("second")), 2)

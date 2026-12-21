@@ -15,6 +15,7 @@ from editor import theme, user_guide
 from editor.app_paths import home
 from editor.catalog import traffic_catalog
 from editor.camera_tools import OWN, drawn_cameras
+from editor.map_view import across
 from editor.start_tab import StartTab, draw_starts
 from resources import iso_folder, level_patch, track_transfer as tt
 from resources.crash_events import bgd_path, load_crash_events
@@ -1619,17 +1620,17 @@ class NativeEventsWindow(tk.Toplevel):
         scale = min(width - 20, height - 20) / span
         if not self._3d():
             def project(p):
-                return width / 2 + (p[0] - cx) * scale, height / 2 - (p[2] - cz) * scale
+                return width / 2 + across(p[0] - cx) * scale, height / 2 - (p[2] - cz) * scale
             return project, scale
         cos_yaw, sin_yaw = math.cos(self.map_yaw), math.sin(self.map_yaw)
         cos_pitch, sin_pitch = math.cos(self.map_pitch), math.sin(self.map_pitch)
         lift, cy = MAP_HEIGHT_SCALE, self.map_cy
 
         def project(p):
-            x, y, z = p[0] - cx, (p[1] - cy) * lift, p[2] - cz
-            across = x * cos_yaw - z * sin_yaw
+            x, y, z = across(p[0] - cx), (p[1] - cy) * lift, p[2] - cz
+            aside = x * cos_yaw - z * sin_yaw
             depth = x * sin_yaw + z * cos_yaw
-            return width / 2 + across * scale, height / 2 - (depth * sin_pitch + y * cos_pitch) * scale
+            return width / 2 + aside * scale, height / 2 - (depth * sin_pitch + y * cos_pitch) * scale
         return project, scale
 
     def map_mode_changed(self):
@@ -1661,7 +1662,7 @@ class NativeEventsWindow(tk.Toplevel):
             self.map_view = (cx, cz, new_span)  # the orbit view zooms on its centre
         else:
             side = min(c.winfo_width() - 20, c.winfo_height() - 20)
-            dx, dz = event.x - c.winfo_width() / 2, c.winfo_height() / 2 - event.y
+            dx, dz = across(event.x - c.winfo_width() / 2), c.winfo_height() / 2 - event.y
             self.map_view = (cx + dx / side * (span - new_span), cz + dz / side * (span - new_span), new_span)
         self.draw_waves()
 
@@ -1677,12 +1678,13 @@ class NativeEventsWindow(tk.Toplevel):
         c = self.wave_canvas
         scale = min(c.winfo_width() - 20, c.winfo_height() - 20) / span
         if self._3d():
-            across = -(event.x - x0) / scale
+            aside = -(event.x - x0) / scale
             depth = (event.y - y0) / (scale * max(0.2, math.sin(self.map_pitch)))
             cos_yaw, sin_yaw = math.cos(self.map_yaw), math.sin(self.map_yaw)
-            self.map_view = (cx + across * cos_yaw + depth * sin_yaw, cz - across * sin_yaw + depth * cos_yaw, span)
+            self.map_view = (cx + across(aside * cos_yaw + depth * sin_yaw),
+                             cz - aside * sin_yaw + depth * cos_yaw, span)
         else:
-            self.map_view = (cx - (event.x - x0) / scale, cz + (event.y - y0) / scale, span)
+            self.map_view = (cx - across(event.x - x0) / scale, cz + (event.y - y0) / scale, span)
         self.map_drag = (x0, y0, (cx, cz, span), True)
         self.draw_waves()
 
@@ -1827,7 +1829,7 @@ class NativeEventsWindow(tk.Toplevel):
             sin_yaw, cos_yaw = math.sin(self.map_yaw), math.cos(self.map_yaw)
             def depth(path):
                 points = path["center"] or [[0, 0, 0]]
-                return -sum(p[0] * sin_yaw + p[2] * cos_yaw for p in points) / len(points)
+                return -sum(across(p[0]) * sin_yaw + p[2] * cos_yaw for p in points) / len(points)
             order = sorted(paths, key=depth)
         for path in order:
             coords = [v for p in path["center"] for v in project(p)]
@@ -2792,5 +2794,5 @@ def _frame(paths, width, height):
     x0, x1, z0, z1 = min(x), max(x), min(z), max(z)
     scale = min((width - 20) / max(1, x1 - x0), (height - 20) / max(1, z1 - z0))
     def project(p):
-        return (width / 2 + (p[0] - (x0 + x1) / 2) * scale, height / 2 - (p[2] - (z0 + z1) / 2) * scale)
+        return (width / 2 + across(p[0] - (x0 + x1) / 2) * scale, height / 2 - (p[2] - (z0 + z1) / 2) * scale)
     return project

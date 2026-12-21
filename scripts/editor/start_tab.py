@@ -12,6 +12,7 @@ from tkinter import messagebox
 
 from editor import theme
 from editor.camera_tools import CAMERA_NAMES, DRAWN, OWN, ROAD, Cameras, CameraTools, crash_centre
+from editor.map_view import across
 from resources import junctions as jn, relocate as rl, second_start
 from resources import start_grid as sg
 from resources import stream_sections as ss
@@ -1073,7 +1074,7 @@ class StartTab(CameraTools):
         scale = min(width - 20, height - 20) / span
 
         def project(p):
-            return width / 2 + (p[0] - cx) * scale, height / 2 - (p[2] - cz) * scale
+            return width / 2 + across(p[0] - cx) * scale, height / 2 - (p[2] - cz) * scale
 
         return project, scale
 
@@ -1083,7 +1084,7 @@ class StartTab(CameraTools):
         if frame is None:
             return None
         (cx, cz, _span), scale = self.view, frame[1]
-        return (cx + (px - self.canvas.winfo_width() / 2) / scale,
+        return (cx + across(px - self.canvas.winfo_width() / 2) / scale,
                 cz - (py - self.canvas.winfo_height() / 2) / scale)
 
     def draw(self):
@@ -1137,7 +1138,7 @@ class StartTab(CameraTools):
             x, y = project(ramp.position)
             ax, az = ramp.at[0], ramp.at[2]
             length = math.hypot(ax, az) or 1.0
-            ux, uy = ax / length, -az / length
+            ux, uy = across(ax) / length, -az / length
             big = f"ramp:{index}" == selected
             size = 11 if big else 8
             c.create_polygon(x + ux * size, y + uy * size, x - ux * size - uy * size * 0.7,
@@ -1288,7 +1289,7 @@ class StartTab(CameraTools):
         _, scale = frame
         dx, dy = event.x - self._drag[0], event.y - self._drag[1]
         cx, cz, span = self.view
-        self.view = (cx - dx / scale, cz + dy / scale, span)
+        self.view = (cx - across(dx) / scale, cz + dy / scale, span)
         self._drag = (event.x, event.y)
         self.draw()
 
