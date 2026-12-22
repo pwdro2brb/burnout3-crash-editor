@@ -103,9 +103,12 @@ class CarTests(unittest.TestCase):
     def test_a_car_is_told_by_its_name_or_by_what_the_player_picks(self):
         names = {("SUPR", "CAR9"): "Example GT"}
         self.assertEqual([tc.car_text(car, names) for car in (("SUPR", "CAR9"), ("SUPR", "CAR8"), ("SUPR", ""), tc.GARAGE,
-                                                              ("XRAY", ""))],
-                         ["Example GT", "SUPRCAR8", "the player picks one of the super cars", "the player picks any car",
-                          "the player picks one of the xray cars"])
+                                                              ("COMP", ""), ("XRAY", ""))],
+                         ["Example GT", "SUPRCAR8", "the player picks one of the super cars, and needs one unlocked",
+                          "the player picks any car", "the player picks one of the compact cars",
+                          "the player picks one of the xray cars, and needs one unlocked"])
+        self.assertEqual([car for car in (("SUPR", "CAR9"), tc.GARAGE, *((series, "") for series in tc.SERIES))
+                          if not tc.needs_unlocked(car)], [("SUPR", "CAR9"), tc.GARAGE, ("COMP", "")])
 
     @staticmethod
     def texts(names, capitals):

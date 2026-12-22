@@ -9,9 +9,9 @@ they lie in a table of the races, after its last entry. ``patch_crash_timer`` ch
 them there when it sets the two clocks; a level without them (every level of the game) keeps the game's times, and the
 second player still brings two more seconds. The patch is the same for every level.
 
-ASSUMPTION A-0007: with the patch a level lasts as long as its bytes say. Seen in a hidden PCSX2 (21/12/2026): with 12
-seconds to crash the event ended after 12.0, with 40 after the crash it ended 40.0 after it, and Retry and the replay
-went on working. Not tried on a real console.
+ASSUMPTION A-0007, confirmed by the user's play test (21/12/2026, PCSX2): with the patch a level lasts as long as its
+bytes say. In a hidden PCSX2, with 12 seconds to crash the event ended after 12.0, with 40 after the crash it ended
+40.0 after it, and Retry and the replay went on working. Not tried on a real console.
 """
 from __future__ import annotations
 

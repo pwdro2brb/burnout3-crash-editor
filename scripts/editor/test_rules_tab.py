@@ -55,6 +55,10 @@ class RulesPageTests(WindowCase):
         """The text of a note, or None when it takes no room."""
         return label.cget("text") if label.winfo_manager() else None
 
+    def warning(self):
+        """The band on a level that takes a car some players do not have, or None when it takes no room."""
+        return self.page.series_text.get() if self.page.series_banner.winfo_manager() else None
+
     def test_a_level_shows_its_car_and_the_game_s_time(self):
         self.assertEqual(self.shown(), (self.OWN, ("30", "15")))
         self.assertEqual((self.note(self.page.car_note), self.note(self.page.time_note)), (rules_tab.UNLOCKED, None))
@@ -68,14 +72,33 @@ class RulesPageTests(WindowCase):
         self.assertEqual(self.note(self.page.car_note), rules_tab.UNLOCKED)
         self.choose("Let the player pick any car")
         self.assertEqual(self.note(self.page.car_note), rules_tab.GARAGE_NOTE)
+        self.assertIsNone(self.warning())
         self.choose("Let the player pick one of the super cars")
-        self.assertEqual(self.note(self.page.car_note), rules_tab.GARAGE_NOTE + rules_tab.SERIES_NOTE)
+        self.assertEqual(self.note(self.page.car_note), rules_tab.GARAGE_NOTE)
         self.set_time(1, "60")
         self.assertEqual(self.note(self.page.time_note), rules_tab.TIME_NOTE)
         self.set_time(0, "400")
         self.assertEqual(self.note(self.page.time_note), "⚠ Use whole seconds from 5 to 300.")
         self.page.reset_button.invoke()
         self.assertEqual((self.shown()[1], self.note(self.page.time_note)), (("30", "15"), None))
+
+    def test_a_level_some_players_cannot_start_yet_says_so(self):
+        for category, name in tc.SERIES.items():
+            with self.subTest(category):
+                self.choose(f"Let the player pick one of the {name.lower()} cars")
+                if category == "COMP":                                          # (a new player has three of them)
+                    self.assertIsNone(self.warning())
+                    self.assertEqual(self.note(self.page.car_note), rules_tab.GARAGE_NOTE + rules_tab.FIRST_SERIES_NOTE)
+                else:
+                    self.assertIn("Not every player can start this level", self.warning())
+                    self.assertIn(f"unlocked one of the {name.lower()} cars", self.warning())
+        self.choose("Super · SUPRCAR9")                                         # given by the level: nobody has to have it
+        self.assertIsNone(self.warning())
+        self.choose("Let the player pick one of the muscle cars")
+        self.window.query.set("no such event")
+        self.assertIsNone(self.warning())
+        self.window.query.set("grand")
+        self.assertIsNotNone(self.warning())
 
     def test_the_draft_stays_with_its_event(self):
         self.choose("Super · SUPRCAR9")

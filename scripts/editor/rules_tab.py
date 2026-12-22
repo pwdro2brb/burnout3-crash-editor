@@ -16,7 +16,7 @@ UNLOCKED = "The player does not need to have unlocked this car."
 # ASSUMPTION A-0008 (resources/tour_car.py): the patched program then asks for the car before the level.
 GARAGE_NOTE = ("⚠ Experimental: the export also changes the game's program, so that the World Tour asks for the car "
                "before this level. A car the player has not unlocked yet shows as a question mark and cannot be picked.")
-SERIES_NOTE = " A player who has none of these cars yet cannot start the level."
+FIRST_SERIES_NOTE = " Every player has compact cars from the start, so everyone can play this level."
 TIME_HELP = (f"The game gives every level {ct.RUN} seconds to hit something and {ct.AFTER} more after the crash; a second "
              f"player adds {ct.SECOND_PLAYER} to the time after the crash. The countdown shows only in the last 5 seconds.")
 # ASSUMPTION A-0007 (resources/crash_timer.py): with the patched program the level lasts as long as its times say.
@@ -24,6 +24,16 @@ TIME_NOTE = ("⚠ Experimental: the export also changes the game's program, so t
              "time lets more vehicles crash, and the game freezes past 64 of them, unless \"let more than 64 vehicles "
              "crash\" is on (page Traffic waves).")
 TIME_RANGE = f"Use whole seconds from {ct.MIN_TIME} to {ct.MAX_TIME}."
+
+
+def series_warning(car) -> str:
+    """What to say of a level that some players cannot start yet: it takes a car of one series, and they have none.
+    "" when every player can start it."""
+    if not tc.needs_unlocked(car):
+        return ""
+    return (f"⚠ Not every player can start this level on the World Tour: only those who have unlocked one of the "
+            f"{tc.SERIES.get(car[0], car[0]).lower()} cars. A new player has compact cars only. For a level everyone can play, "
+            "give a car or let the player pick any car.")
 
 
 def car_choices(names) -> dict:
@@ -62,12 +72,17 @@ class CarAndTime:
         self._cars = {}
         self._labels = []
         car = theme.card(page, padding=12, row=row, column=0, sticky="ew", pady=(12, 0))
+        car.columnconfigure(0, weight=1)
         ttk.Label(car, text="World Tour car", style="Section.TLabel").grid(row=0, column=0, sticky="w")
         self._text(car, 1, text=CAR_HELP)
         self.car = ttk.Combobox(car, state="disabled", width=48, height=20)
         self.car.grid(row=2, column=0, sticky="w", pady=(6, 0))
         self.car.bind("<<ComboboxSelected>>", lambda _e: self.changed())
-        self.car_note = self._text(car, 3)
+        self.series_text = tk.StringVar()
+        self.series_banner = theme.banner(car, self.series_text, wraplength=700)
+        self.series_banner.grid(row=3, column=0, sticky="ew", pady=(8, 2))
+        self.series_banner.grid_remove()
+        self.car_note = self._text(car, 4)
         time = theme.card(page, padding=12, row=row + 1, column=0, sticky="ew", pady=(12, 0))
         ttk.Label(time, text="Time", style="Section.TLabel").grid(row=0, column=0, sticky="w")
         self._text(time, 1, text=TIME_HELP)
@@ -94,6 +109,7 @@ class CarAndTime:
     def wrap(self, width):
         for label in self._labels:
             label.configure(wraplength=width)
+        self.series_banner.configure(wraplength=width - 30)
 
     def load(self, own, car, texts):
         """Show a level: ``own`` is its car on disk (None: not readable), ``car`` and ``texts`` its draft."""
@@ -128,8 +144,11 @@ class CarAndTime:
     def changed(self):
         """Say under each card what the choice means."""
         car, texts = self.draft()
-        self._note(self.car_note, "" if car is None else UNLOCKED if not tc.opens_garage(car) else
-                   GARAGE_NOTE + (SERIES_NOTE if car != tc.GARAGE else ""), warning=car is not None and tc.opens_garage(car))
+        garage = car is not None and tc.opens_garage(car)
+        self._note(self.car_note, "" if car is None else UNLOCKED if not garage else
+                   GARAGE_NOTE + (FIRST_SERIES_NOTE if car == (tc.FIRST_SERIES, "") else ""), warning=garage)
+        self.series_text.set(series_warning(car) if garage else "")
+        (self.series_banner.grid if self.series_text.get() else self.series_banner.grid_remove)()
         if not any(texts):
             self._note(self.time_note, "")
             return
@@ -146,4 +165,4 @@ class CarAndTime:
         (label.grid if text else label.grid_remove)()
 
 
-__all__ = ["CarAndTime", "car_choices", "parse_times", "time_texts"]
+__all__ = ["CarAndTime", "car_choices", "parse_times", "series_warning", "time_texts"]

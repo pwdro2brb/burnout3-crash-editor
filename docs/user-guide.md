@@ -159,11 +159,15 @@ Click the **Goals, car and time** tab (black circle): it holds the rules of the 
   choose the one for your version of the level:
   - **One of the 67 cars**, which the list groups by series. The player does not need to have
     unlocked it.
-  - **Let the player pick any car** opens the garage before the level, and **Let the player
-    pick one of the … cars** opens it with that series only. These are experimental: the
-    export also changes the game's program. A car the player has not unlocked yet shows as a
-    question mark and cannot be picked, so a player with no car of that series cannot start
-    the level.
+  - **Let the player pick any car** opens the garage before the level.
+  - **Let the player pick one of the … cars** opens it with that series only.
+    ⚠ **A player who has unlocked no car of that series cannot start the level on the World
+    Tour.** A new player has only compact cars. The other series come as the World Tour goes
+    on, so this is a level to unlock later: say so when you share it. For a level everyone can
+    play, give a car or let the player pick any car.
+
+  The last two are experimental: the export also changes the game's program. A car the player
+  has not unlocked yet shows as a question mark and cannot be picked.
 - **Time** (orange circle). The game gives every level 30 seconds to hit something and 15
   more after the crash, when the score is counted. Type other times, from 5 to 300 seconds:
   - **Seconds to hit something**: when they end with no crash, the event is over.

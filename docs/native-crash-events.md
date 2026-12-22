@@ -116,9 +116,21 @@ ASSUMPTION A-0008. Seen in a hidden PCSX2 (21/12/2026): the whole garage and fiv
 series, the choice of colour, Back, Retry, the results, the replay, and the next level with its
 own car; then, from a test ISO the editor built, the whole garage, the super cars, the City Bus
 and, on a level moved to another track, the Fire Truck. Single Event and Team Crush picked their
-cars as always. The screen is the game's own, so a car the player has not unlocked shows as a
-question mark with what unlocks it and cannot be picked, and a player with no car of the series
-cannot start the level. Not tried on a console. `scripts/resources/tour_car.py` has the details.
+cars as always. The user then played that ISO (21/12/2026), and it all worked. Not tried on a
+console. `scripts/resources/tour_car.py` has the details.
+
+**A series can close the level.** The screen is the game's own, so a car the player has not
+unlocked shows as a question mark with what unlocks it and cannot be picked. A player with no car
+of the series cannot start the level, as the user saw with a profile that had no super car yet.
+The editor and the level patches say so. The table at `0x4CD4D0` tells what unlocks each car
+(`FUN_00137fe0`):
+
+| Series | Its first cars |
+| --- | --- |
+| Compact | three from the start: a new profile has these and no other car |
+| Muscle, coupe, sports, super | three at once, when the first race of the series opens on the World Tour: the super cars with the first race in the Far East |
+| Heavyweight | one when all the crashes of the profile add up to $1,000,000 |
+| Special | one for each long task, such as gold in every race |
 
 ## A level's own time
 
@@ -140,8 +152,8 @@ ASSUMPTION A-0007. Seen in a hidden PCSX2 (21/12/2026): a level with 12 seconds 
 ended after 12.0, levels with 6, 40 and 120 seconds after the crash ended when they were over,
 Retry and the replay worked, and a level without its own times kept the 30 and 15. A test ISO the
 editor built did the same from the disc: 60.0 seconds after the crash in a level with 60 (62.0 in
-Team Crush), 40.0 in a moved level with 40. Not tried on a console. More time lets more vehicles
-crash, and the game freezes past 64 of them without
+Team Crush), 40.0 in a moved level with 40, and the user played it. Not tried on a console. More
+time lets more vehicles crash, and the game freezes past 64 of them without
 [its patch](high-density-experiments.md#the-patch-for-more-than-64-crashed-vehicles).
 `scripts/resources/crash_timer.py` has the details.
 

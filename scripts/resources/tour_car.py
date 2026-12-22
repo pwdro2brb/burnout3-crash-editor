@@ -12,9 +12,12 @@ level starts with. The screen is the game's own: a car the player has not unlock
 unlocks it, and cannot be chosen. The patch is the same for every level, and one with a car of its own starts at once
 as before.
 
-ASSUMPTION A-0008: with the patch the World Tour opens the garage for such a level. Seen in a hidden PCSX2
-(21/12/2026): the whole garage and five of the seven series, the colour, Back, Retry, the results and the replay, and
-the next level with its own car. Not tried on a real console.
+A level with a series only is closed to a player who has no car of it (needs_unlocked): the user saw it with a profile
+that had no super car.
+
+ASSUMPTION A-0008, confirmed by the user's play test (21/12/2026, PCSX2): with the patch the World Tour opens the
+garage for such a level. In a hidden PCSX2: the whole garage and five of the seven series, the colour, Back, Retry, the
+results and the replay, and the next level with its own car. Not tried on a real console.
 """
 from __future__ import annotations
 
@@ -33,6 +36,7 @@ CARS = (*((series, f"CAR{n}") for series in ("COMP", "MSCL", "CUPE", "SPRT", "SU
         *(("HSPC", f"CAR{n}") for n in range(20, 24)), ("HEVY", "CAR36"), ("HSPC", "CAR24"), ("HSPC", "CAR25"),
         *(("HEVY", f"CAR{n}") for n in range(1, 11)))
 GARAGE = ("", "")
+FIRST_SERIES = "COMP"                        # a new profile has its first three cars, and no other car (needs_unlocked)
 FIRST_UPPERCASE_NAME, FIRST_NAME = 0x626, 0x669        # of the cars' names in GLOBALUS.BIN
 TOUR_CRC_WORD = 0xEC                         # a word of the ELF's unused header bytes (program_patch.py)
 
@@ -143,13 +147,23 @@ def opens_garage(car) -> bool:
     return not car[1]
 
 
+def needs_unlocked(car) -> bool:
+    """Whether the World Tour starts a level with this car only for a player who has unlocked a car of its series.
+    The three first cars of a series come with its first race on the World Tour, that of the compact cars from the
+    start, and the special and the heavy ones later still (FUN_00137fe0, with its table at 0x4CD4D0)."""
+    category, model = car
+    return not model and category not in ("", FIRST_SERIES)
+
+
 def car_text(car, names) -> str:
     """A car's own name (``names``: read_names) with its series, or what the player picks among."""
     category, model = car
-    if not model:
-        series = SERIES.get(category, category).lower()
-        return f"the player picks one of the {series} cars" if category else "the player picks any car"
-    return names.get((category, model)) or f"{category}{model}"
+    if model:
+        return names.get((category, model)) or f"{category}{model}"
+    if not category:
+        return "the player picks any car"
+    return (f"the player picks one of the {SERIES.get(category, category).lower()} cars"
+            + (", and needs one unlocked" if needs_unlocked(car) else ""))
 
 
 def read_names(globalus: bytes) -> dict:
@@ -167,4 +181,4 @@ def read_names(globalus: bytes) -> dict:
 
 
 __all__ = ["CAR", "CARS", "CAR_SIZE", "EXECUTABLE", "GARAGE", "SERIES", "TOUR_CRC_WORD", "car_bytes", "car_text",
-           "has_tour_car", "opens_garage", "patch_tour_car", "read_car", "read_names", "tour_changes"]
+           "has_tour_car", "needs_unlocked", "opens_garage", "patch_tour_car", "read_car", "read_names", "tour_changes"]

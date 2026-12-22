@@ -87,7 +87,7 @@ The GitHub issues hold the completion criteria and results as the research advan
    time**. A level gives any of the game's 67 cars on the World Tour or lets the player pick
    one, and has its own seconds to hit something and after the crash
    ([native events](native-crash-events.md#the-world-tours-car), ASSUMPTIONS A-0007 and
-   A-0008). Next: the user's play test, and a console.
+   A-0008). The user played it (21/12/2026). Next: a console.
 
 ## Testing the first persistent move
 
