@@ -192,7 +192,7 @@ def section(parent, title, *, row, padding=14, pady=(12, 0), subtitle=None) -> t
 
 
 class ScrollArea(ttk.Frame):
-    """A vertically scrollable white panel; put widgets in ``.inner``."""
+    """A vertically scrollable white panel; put widgets in ``.inner``. The bar shows only when they do not fit."""
 
     def __init__(self, parent, **options):
         super().__init__(parent, style="Card.TFrame", **options)
@@ -205,16 +205,35 @@ class ScrollArea(ttk.Frame):
         self.canvas.configure(yscrollcommand=self.bar.set)
         self.inner = ttk.Frame(self.canvas, style="Card.TFrame")
         self.window = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
-        self.inner.bind("<Configure>", lambda _e: self.canvas.configure(
-            scrollregion=self.canvas.bbox("all") or (0, 0, 1, 1)))
-        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self.window, width=e.width))
+        self.scrolls = False
         for widget in (self.canvas, self.inner):
+            widget.bind("<Configure>", self._fit)
             widget.bind("<Enter>", lambda _e: self.bind_all("<MouseWheel>", self._wheel))
             widget.bind("<Leave>", lambda _e: self.unbind_all("<MouseWheel>"))
 
+    def _fit(self, _event=None):
+        width, height, needed = self.canvas.winfo_width(), self.canvas.winfo_height(), self.inner.winfo_reqheight()
+        self.canvas.itemconfigure(self.window, width=width)
+        self.canvas.configure(scrollregion=(0, 0, width, max(height, needed)))
+        self.scrolls = needed > height
+        if self.scrolls:
+            self.bar.grid()
+        else:
+            self.bar.grid_remove()
+            self.canvas.yview_moveto(0)
+
+    def bind_wheel(self):
+        """The wheel scrolls the area over every widget now in it, and never changes a combobox on the way."""
+        waiting = [self.inner]
+        while waiting:
+            widget = waiting.pop()
+            waiting.extend(widget.winfo_children())
+            widget.bind("<MouseWheel>", self._wheel)
+
     def _wheel(self, event):
-        if self.canvas.bbox("all") and self.canvas.bbox("all")[3] > self.canvas.winfo_height():
+        if self.scrolls:
             self.canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+        return "break"
 
 
 def card(parent, *, padding=14, **grid) -> ttk.Frame:

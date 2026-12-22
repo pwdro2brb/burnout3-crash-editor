@@ -7,7 +7,7 @@ import webbrowser
 URL = "https://github.com/pwdro2brb/burnout3-crash-editor/blob/main/docs/user-guide.md"
 DISC = "editing-levels-on-the-disc"
 # Tab of the disc window -> anchor of the guide's heading about it (test_user_guide checks both sides).
-DISC_TABS = {"Traffic waves": "traffic-waves", "Models and goals": "models-and-goals",
+DISC_TABS = {"Traffic waves": "traffic-waves", "Models": "models", "Goals, car and time": "goals-car-and-time",
              "Start and pickups": "start-and-pickups"}
 
 

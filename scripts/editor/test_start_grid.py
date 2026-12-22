@@ -95,6 +95,38 @@ class StartGridTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "finite"):
             sg.validate(replace(self.grid, position=(math.nan, 0.0, 0.0)))
 
+    def test_a_ramp_faces_any_way_on_the_slope_of_the_road(self):
+        ramp = sg.place_ramp(self.grid.ramps[0], (5.0, 2.0, 7.0), (0.0, 1.0, 10.0), heading=(-3.0, 3.0), height=2.5)
+        self.assertEqual(ramp.position, (5.0, 4.5, 7.0))
+        along = sg.place_ramp(self.grid.ramps[0], (5.0, 2.0, 7.0), (0.0, 1.0, 10.0))
+        for a, b in zip(ramp.up, along.up):
+            self.assertAlmostEqual(a, b)                       # it lies on the same slope
+        self.assertAlmostEqual(math.degrees(math.atan2(-ramp.at[0], ramp.at[2])), 45.0, delta=0.5)
+        self.assertGreater(ramp.at[1], 0.05)                   # half of the way is uphill
+        for a, b in ((ramp.right, ramp.at), (ramp.up, ramp.at), (ramp.right, ramp.up)):
+            self.assertAlmostEqual(sum(x * y for x, y in zip(a, b)), 0.0)
+        self.assertEqual([round(v, 6) for v in sg.frame((0.0, 0.0, 1.0), level=False)[0]], [1.0, 0.0, 0.0])
+
+    def test_a_ramp_turns_to_the_right_on_the_map(self):
+        ramp = sg.place_ramp(self.grid.ramps[0], (0.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+        quarter = sg.turn_ramp(ramp, 90)                       # (north to east: X grows to the left of a map with Z up)
+        self.assertEqual([round(v, 6) + 0.0 for v in quarter.at], [-1.0, 0.0, 0.0])
+        self.assertEqual([round(v, 6) + 0.0 for v in quarter.right], [0.0, 0.0, 1.0])
+        back = ramp
+        for _ in range(24):
+            back = sg.turn_ramp(back, 15)
+        for a, b in zip((*back.at, *back.right), (*ramp.at, *ramp.right)):
+            self.assertAlmostEqual(a, b)
+        self.assertEqual((back.up, back.position), (ramp.up, ramp.position))
+
+    def test_the_kinds_of_ramp_have_names_and_sizes(self):
+        ramps = [replace(self.grid.ramps[0], variant=k) for k in range(5)]
+        self.assertEqual([r.label for r in ramps], [*sg.RAMP_KINDS, "kind 4"])
+        self.assertEqual(ramps[1].size, (12.0, 8.0, 3.0, 3.0))
+        (_l, _w, left, right), (_l2, _w2, left2, right2) = ramps[2].size, ramps[3].size
+        self.assertGreater(right, left)                        # "High right side"
+        self.assertEqual((left2, right2), (right, left))
+
     def test_placing_on_a_road(self):
         pickup = sg.place_pickup(self.grid.pickups[0], (5.0, -2.0, 7.0))
         self.assertEqual(pickup.position, (5.0, -2.0 + sg.PICKUP_HEIGHT, 7.0))

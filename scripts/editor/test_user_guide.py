@@ -43,6 +43,7 @@ class GuideDocumentTests(unittest.TestCase):
         for section in (user_guide.DISC, *user_guide.DISC_TABS.values()):
             with self.subTest(section=section):
                 self.assertIn(section, own)
+        self.assertIn('<a id="models-and-goals"></a>', GUIDE.read_text(encoding="utf-8"))     # (Help of v1.2 to v1.4)
 
     def test_the_pictures_and_links_of_the_guide_exist(self):
         links = re.findall(r"\]\(([^)\s]+)\)", GUIDE.read_text(encoding="utf-8"))
@@ -132,7 +133,8 @@ class HelpButtonTests(unittest.TestCase):
             opened[window.tabs.tab(tab, "text")] = self.browser.call_args.args[0]
         self.assertEqual(opened, {
             "Traffic waves": user_guide.address("traffic-waves"),
-            "Models and goals": user_guide.address("models-and-goals"),
+            "Models": user_guide.address("models"),
+            "Goals, car and time": user_guide.address("goals-car-and-time"),
             "Start and pickups": user_guide.address("start-and-pickups"),
             "Track paths": user_guide.address("editing-levels-on-the-disc")})
         info.assert_not_called()

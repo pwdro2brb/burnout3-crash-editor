@@ -15,6 +15,8 @@ from resources.crash_events import (
     THRESHOLDS_OFFSET, bgd_path, stagehed_path,
 )
 from editor.test_goal_text import fake_executable, patch_hashes
+from editor.test_program_patch import whole_executable, whole_hashes
+from resources import crash_timer as ct, tour_car as tc
 from resources.crash_guard import patch_crash_guard
 from resources.goal_text import EXECUTABLE, patch_goal_text
 from resources.native_edit import export_resources, prepare_changes, prepare_many
@@ -185,6 +187,79 @@ class NativeEditTests(unittest.TestCase):
             prepare_changes(self.root, self.event, GROUPS, crash_guard=True)
         plan = prepare_changes(self.root, self.event, self.new_order, crash_guard=True)
         self.assertEqual(set(plan), {self.track_name})
+
+    def give_car(self, stage=("SPRT", "CAR1"), track=("SPRT", "CAR1")):
+        """The World Tour car the level has in each of its two tables."""
+        for path, offset, car in ((self.stage, self.event.stage_offset, stage),
+                                  (self.track, self.event.bgd_stage_offset, track)):
+            data = path.read_bytes()
+            path.write_bytes(data[:offset] + tc.car_bytes(car) + data[offset + tc.CAR_SIZE:])
+
+    def test_the_world_tour_car_goes_to_both_tables(self):
+        self.give_car()
+        plan = prepare_changes(self.root, self.event, GROUPS, tour_car=("SUPR", "CAR9"))
+        self.assertEqual(set(plan), {self.stage_name, self.track_name})       # a car of its own needs no program
+        for name, offset in ((self.stage_name, self.event.stage_offset), (self.track_name, self.event.bgd_stage_offset)):
+            source, edited = plan[name]
+            self.assertEqual(edited, source[:offset] + tc.car_bytes(("SUPR", "CAR9")) + source[offset + tc.CAR_SIZE:])
+        with self.assertRaisesRegex(ValueError, "The game has no car SUPR CAR99"):
+            prepare_changes(self.root, self.event, GROUPS, tour_car=("SUPR", "CAR99"))
+        with self.assertRaisesRegex(ValueError, "the World Tour car, the time"):
+            prepare_changes(self.root, self.event, GROUPS, tour_car=("SPRT", "CAR1"))
+        self.give_car(track=("SPRT", "CAR2"))
+        with self.assertRaisesRegex(ValueError, "name different World Tour cars"):
+            prepare_changes(self.root, self.event, GROUPS, tour_car=("SUPR", "CAR9"))
+        self.assertEqual(set(prepare_changes(self.root, self.event, self.new_order)), {self.track_name})
+
+    def test_the_garage_and_the_level_s_own_times_also_change_the_program(self):
+        whole_hashes(self)
+        self.give_car()
+        exe = whole_executable()
+        with self.assertRaisesRegex(ValueError, "^A World Tour car the player picks also change .* no SLUS_210.50"):
+            prepare_changes(self.root, self.event, GROUPS, tour_car=tc.GARAGE)
+        with self.assertRaisesRegex(ValueError, "^A level's own times and a World Tour car the player picks also"):
+            prepare_changes(self.root, self.event, GROUPS, tour_car=("COMP", ""), times=(40, 60))
+        (self.root / EXECUTABLE).write_bytes(exe)
+        place = 0x1800 + ct.TIMES                                             # in the level's start grid
+        plan = prepare_changes(self.root, self.event, GROUPS, times=(40, 60))
+        self.assertEqual(set(plan), {self.track_name, EXECUTABLE})
+        self.assertEqual(plan[EXECUTABLE], (exe, ct.patch_crash_timer(exe)))
+        source, edited = plan[self.track_name]
+        self.assertEqual(edited, source[:place] + b"TIME" + struct.pack("<3f", 40, 60, 62) + source[place + 16:])
+        plan = prepare_changes(self.root, self.event, GROUPS, tour_car=("COMP", ""))
+        self.assertEqual(plan[EXECUTABLE], (exe, tc.patch_tour_car(exe)))
+        self.assertEqual(tc.read_car(plan[self.stage_name][1], self.event.stage_offset), ("COMP", ""))
+        every = dict(tour_car=tc.GARAGE, times=(5, 300), crash_guard=True, big_goals=True)
+        plan = prepare_changes(self.root, self.event, GROUPS, (2_000_000, 2, 1), **every)
+        self.assertEqual(plan[EXECUTABLE][1],
+                         tc.patch_tour_car(ct.patch_crash_timer(patch_crash_guard(patch_goal_text(exe)))))
+        folder = export_resources(self.root, self.output, self.event, plan)
+        self.assertEqual((folder / EXECUTABLE).read_bytes(), plan[EXECUTABLE][1])
+
+    def test_the_game_s_times_take_the_level_s_own_away_without_the_program(self):
+        with self.assertRaisesRegex(ValueError, "the World Tour car, the time"):
+            prepare_changes(self.root, self.event, GROUPS, times=ct.GAME_TIMES)
+        original = self.track.read_bytes()
+        self.track.write_bytes(ct.write_times(original, self.event.bgd_stage_offset, (12, 100)))
+        plan = prepare_changes(self.root, self.event, GROUPS, times=ct.GAME_TIMES)
+        self.assertEqual({name: edited for name, (_source, edited) in plan.items()}, {self.track_name: original})
+        with self.assertRaisesRegex(ValueError, "whole seconds from 5 to 300"):
+            prepare_changes(self.root, self.event, GROUPS, times=(4, 15))
+
+    def test_a_start_grid_copied_from_another_event_leaves_the_level_its_own_times(self):
+        data = self.track.read_bytes()
+        other = replace(self.event, key="0E0300EUC3V1", bgd_stage_offset=0x1000)
+        offset = len(data)                                                    # a start grid of its own for the other
+        data = bytearray(data + bytes([0x11]) * ct.TIMES + bytes(16) + bytes([0x22]) * (0x800 - ct.TIMES - 16))
+        struct.pack_into("<2I", data, 0x1000 + 0x3BC, 0x800, offset)
+        for mine, theirs in (((12, 100), ct.GAME_TIMES), (ct.GAME_TIMES, (12, 100)), ((40, 50), (12, 100))):
+            with self.subTest(mine=mine, theirs=theirs):
+                track = ct.write_times(ct.write_times(bytes(data), 0x800, mine), 0x1000, theirs)
+                self.track.write_bytes(track)
+                _source, edited = prepare_changes(self.root, self.event, GROUPS, start_grid_from=other)[self.track_name]
+                self.assertEqual((ct.read_times(edited, 0x800), ct.read_times(edited, 0x1000)), (mine, theirs))
+                self.assertEqual(edited[0x1800:0x1800 + ct.TIMES], bytes([0x11]) * ct.TIMES)
+                self.assertEqual(edited[0x1800 + ct.TIMES + 16:0x2000], bytes([0x22]) * (0x800 - ct.TIMES - 16))
 
     def test_reject_changed_group_order_even_on_goals_only_export(self):
         self.track.write_bytes(reorder_groups(self.track.read_bytes(), EVENT, self.new_order))

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from resources.native_roads import nearest_on_line, read_roads
+from resources.native_roads import height_over_road, nearest_on_line, read_roads, road_near
 
 
 def make_track(start=2048, controls=3):
@@ -21,6 +21,54 @@ def make_track(start=2048, controls=3):
     header[:8] = bytes.fromhex('0900000078013200')
     struct.pack_into('<2I', header, 0x270, start, start + len(section))
     return header + section
+
+
+def straight(start, end, *, steps=20, drawn=None):
+    """A straight road from ``start`` to ``end``; its drawn line has only the points ``drawn``."""
+    points = [[a + (b - a) * k / steps for a, b in zip(start, end)] for k in range(steps + 1)]
+    length = sum((b - a) ** 2 for a, b in zip(start, end)) ** 0.5
+    return {'center': points if drawn is None else [points[k] for k in drawn], 'control_centers': points,
+            'control_distances': [length * k / steps for k in range(steps + 1)]}
+
+
+class RoadUnderTests(unittest.TestCase):
+    """The road under a point of the map, and how high an item is over it."""
+
+    def setUp(self):
+        # Two lanes of one street going north, and a bridge 9 units over them going east.
+        self.lanes = [straight((0, 5, -100), (0, 5, 100)), straight((4, 5.2, 100), (4, 5.2, -100))]
+        self.roads = [*self.lanes, straight((-100, 14, 0), (100, 14, 0))]
+
+    def test_the_nearest_road_with_its_point_and_direction(self):
+        gap, point, direction = road_near(self.roads, 5.0, 60.0, lambda height: abs(height - 5.0))
+        self.assertAlmostEqual(gap, 1.0)
+        self.assertEqual([round(v, 3) for v in point], [4.0, 5.2, 60.0])
+        self.assertLess(direction[2], 0.0)
+        self.assertIsNone(road_near([], 5.0, 60.0, abs))
+
+    def test_where_roads_cross_the_height_decides_and_then_the_nearest_lane(self):
+        for height, expected in ((5.0, 5.0), (14.0, 14.0)):
+            _gap, point, _direction = road_near(self.roads, 1.0, 1.0, lambda h: abs(h - height))
+            self.assertAlmostEqual(point[1], expected)
+        # On the street: the nearer lane, not the one a little nearer in height.
+        self.assertAlmostEqual(road_near(self.roads, 1.0, 1.0, lambda h: abs(h - 5.2))[1][1], 5.0)
+
+    def test_the_height_comes_from_the_road_and_not_from_its_drawn_line(self):
+        hill = straight((0, 0, 0), (0, 0, 200))
+        for k, point in enumerate(hill['control_centers']):
+            point[1] = 10.0 if k == 10 else 0.0
+        hill['center'] = [hill['control_centers'][k] for k in (0, 20)]
+        self.assertAlmostEqual(road_near([hill], 3.0, 100.0, abs)[1][1], 10.0)
+        flat = {'center': [[0, 0, 0], [0, 8, 200]]}                      # (a road with only its drawn line)
+        self.assertAlmostEqual(road_near([flat], 3.0, 100.0, abs)[1][1], 4.0)
+
+    def test_an_item_is_over_the_road_below_it(self):
+        self.assertAlmostEqual(height_over_road(self.roads, (0.0, 6.8, 0.0)), 1.8)     # under the bridge
+        self.assertAlmostEqual(height_over_road(self.roads, (0.0, 15.8, 0.0)), 1.8)    # on it
+        self.assertAlmostEqual(height_over_road(self.roads, (0.0, 13.5, 0.0)), -0.5)   # sunk in it a little
+        self.assertAlmostEqual(height_over_road(self.roads, (0.0, 4.0, 60.0)), -1.0)   # nothing below: the lowest
+        self.assertAlmostEqual(height_over_road(self.roads, (0.0, 11.5, 0.0), above=3.0), -2.5)
+        self.assertIsNone(height_over_road([], (0.0, 5.0, 0.0)))
 
 
 class NativeRoadsTests(unittest.TestCase):

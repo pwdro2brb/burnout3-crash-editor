@@ -24,7 +24,11 @@ The GitHub issues hold the completion criteria and results as the research advan
 
 1. **Start, pickups and ramps**: done in the **Start and pickups** tab (move the start
    along a road, place, add, remove or change pickups and ramps, copy another event's
-   start grid). The moved start and the pickup and ramp edits worked in play tests.
+   start grid). The moved start and the pickup and ramp edits worked in play tests. Pickups
+   and ramps now go anywhere, at any height, and ramps turn on their spot
+   ([event structure](event-structure.md#pickups-and-ramps)), as players of v1.4.0 asked.
+   They also asked for parked cars anywhere: a vehicle of the game belongs to a lane, so this
+   needs research.
 2. **Levels at new places**: done. **Move the whole level** puts a level at any
    junction of its track, or at any spot of a road (**Road spot**: highways have few
    junctions), and recreates on another road the lanes with no counterpart there instead
@@ -79,6 +83,11 @@ The GitHub issues hold the completion criteria and results as the research advan
 5. **Results tally camera**: needs savestates taken during the tally.
 6. **Model previews**: decode how the parts of a `.BTV` model are placed to draw each
    traffic model.
+7. **The World Tour's car and a level's own time**: done, experimental, in **Goals, car and
+   time**. A level gives any of the game's 67 cars on the World Tour or lets the player pick
+   one, and has its own seconds to hit something and after the crash
+   ([native events](native-crash-events.md#the-world-tours-car), ASSUMPTIONS A-0007 and
+   A-0008). The user played it (21/12/2026). Next: a console.
 
 ## Testing the first persistent move
 

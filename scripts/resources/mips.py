@@ -1,8 +1,8 @@
 """A small assembler for the code the editor adds to the game's executable (PS2, R5900, little endian).
 
-It knows only the instructions crash_guard.py is written in. One instruction or ``label:`` a line, ``#`` starts a
-comment; registers by name (``a0``, ``f2``); numbers as Python writes them, or names from ``symbols`` (``NAME``,
-``NAME+4``). Delay slots are written out, as in the game's own listings.
+It knows only the instructions those patches are written in (program_patch.py). One instruction or ``label:`` a line,
+``#`` starts a comment; registers by name (``a0``, ``f2``); numbers as Python writes them, or names from ``symbols``
+(``NAME``, ``NAME+4``). Delay slots are written out, as in the game's own listings.
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ REGISTERS = {name: number for number, name in enumerate(
     "zero at v0 v1 a0 a1 a2 a3 t0 t1 t2 t3 t4 t5 t6 t7 s0 s1 s2 s3 s4 s5 s6 s7 t8 t9 k0 k1 gp sp fp ra".split())}
 
 _THREE = {"addu": 0x21, "subu": 0x23, "and": 0x24, "or": 0x25, "nor": 0x27, "slt": 0x2A, "sltu": 0x2B, "movn": 0x0B}
-_SHIFT = {"sll": 0x00, "srl": 0x02, "dsll": 0x38}
+_SHIFT = {"sll": 0x00, "srl": 0x02, "dsll": 0x38, "dsll32": 0x3C}
 _SHIFT_BY = {"dsllv": 0x14, "dsrlv": 0x16}
 _NUMBER = {"addiu": 0x09, "slti": 0x0A, "andi": 0x0C, "ori": 0x0D}
 _MEMORY = {"lb": 0x20, "lw": 0x23, "lbu": 0x24, "sb": 0x28, "sw": 0x2B, "ld": 0x37, "sd": 0x3F,

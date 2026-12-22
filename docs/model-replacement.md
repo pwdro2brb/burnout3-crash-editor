@@ -42,7 +42,7 @@ the event loads).
 
 ## Replacing a model
 
-In **Waves & models (disc)… → Models and goals**, select a model and choose one in
+In **Waves & models (disc)… → Models**, select a model and choose one in
 **Replace selected with**. The list offers only models of the same group that some
 other event uses and that this event does not load yet. The replacement:
 
@@ -76,7 +76,7 @@ ISO `outputs/Grand Slam - models test.iso` (local, not in the repository) replac
 
 ## Adding a model
 
-**Models and goals → Add a model to the event** (or choosing a *not loaded yet* model
+**Models → Add a model to the event** (or choosing a *not loaded yet* model
 for a wave vehicle) makes the event load one more model of the same group. The model
 lists are the last data the game references in the event block, and the game relocates
 their start offsets when it loads the block (seen in savestate RAM), so the editor
@@ -93,7 +93,7 @@ Limits, both read in the game code:
   (level 91) stayed on the loading screen after `HEVYCAR19` was added to it. It
   already loads 11 models from its groups plus the tram `TSPCCAR3` from its header.
   Earlier versions of the editor did not count header models; they are counted now,
-  and the Models and goals tab shows the slots in use.
+  and the Models tab shows the slots in use.
 - each model file must fit a **256 KB slot** (in a Grand Slam savestate the 12 slot
   buffers are exactly `0x40000` bytes apart). Every traffic model file fits; the
   largest is `HEVYCAR27` with 254 KB.

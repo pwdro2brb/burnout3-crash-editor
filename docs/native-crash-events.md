@@ -9,20 +9,22 @@ default name, the window opens the catalogue automatically.
 
 1. Search the event by name, track or key. **Find session event** selects the last
    event identified when the session list was refreshed with PCSX2 paused.
-2. In **Models and goals**, hold **Ctrl** and select two models of the same group.
+2. In **Models**, hold **Ctrl** and select two models of the same group.
    Click **Swap two models of the same group**. The event keeps every model it
    loaded; this edits the order of the event's model list. The scripted traffic names
    its models directly, so the order probably does not change which vehicles appear
    (see [traffic waves](traffic-waves.md)).
-3. Set the gold, silver and bronze dollar goals as whole numbers in decreasing order,
-   at most $999,999 each: the game writes each goal into a 10-character text, so
-   `$1,000,000` runs into the next medal's text (a gold of 1,400,000 showed as
+3. In **Goals, car and time**, set the gold, silver and bronze dollar goals as whole numbers
+   in decreasing order, at most $999,999 each: the game writes each goal into a 10-character
+   text, so `$1,000,000` runs into the next medal's text (a gold of 1,400,000 showed as
    `$1,400,000$850,000`). **Experimental: allow goals above $999,999** takes goals up to
    $9,999,999 and patches that room in the executable (see
    [Goals above $999,999](#goals-above-999999)).
    **Wrecks to unlock the Crashbreaker** sets how many vehicles must crash to unlock
    the explosion; the editor accepts 6 to 15, the range used by the original events.
    The goals are read only in the two events where the game's own tables disagree.
+   **World Tour car** chooses [the car the World Tour gives](#the-world-tours-car), and
+   **Time** gives the level [a time of its own](#a-levels-own-time).
 4. **Traffic waves** shows and edits when and where each vehicle enters the event:
    see [traffic-waves.md](traffic-waves.md).
 5. **Track paths** shows the centre lines of the lanes from above. One track can host
@@ -57,7 +59,7 @@ appeared where and the exact moment the Crashbreaker unlocked were not recorded.
 
 ## Goals above $999,999
 
-Experimental. Tick **Experimental: allow goals above $999,999** in **Models and goals**; the
+Experimental. Tick **Experimental: allow goals above $999,999** in **Goals, car and time**; the
 editor asks first, with a large warning. The highest gold of the 100 original levels is
 $850,000 (T-boned), so a level with a higher one may be impossible to win. The user played
 Trailer Trash with goals of $1,400,000, $850,000 and $550,000 and Cross Traffic with a gold of
@@ -84,6 +86,79 @@ A crash worth that much needs a lot of traffic, and the game freezes when more t
 vehicles have crashed. **Experimental: let more than 64 vehicles crash**, in **Traffic waves**,
 patches that too: see
 [the patch for more than 64 crashed vehicles](high-density-experiments.md#the-patch-for-more-than-64-crashed-vehicles).
+
+## The World Tour's car
+
+In Single Event and with two players, the player picks the car. On the World Tour the level
+brings one: the first entry of the racer table in its descriptor, a category and a model (two
+8-byte names at `+0x00` and `+0x08`, such as `HEVY` and `CAR1`), the same in `STAGEHED.BIN` and
+in the track's `GAMEDATA.BGD`. `FUN_0030ca10` gives it to the player when the level starts.
+**World Tour car**, in **Goals, car and time**, writes another of the game's 67 cars in both
+files. The program stays as it is, and the player does not need to have unlocked the car. The
+names in the list are the game's own, read from `GLOBALUS.BIN`.
+
+The races leave the model empty, and the World Tour then asks for the car on the car screen: one
+series, or all of them when the category is empty too. For a Crash level it never opens that
+screen. **Let the player pick any car** and **Let the player pick one of the … cars**
+(experimental) leave the names empty and patch the executable in three places:
+
+| Address | What it does there |
+| --- | --- |
+| `0x3C65F0` | A Crash level picked on the World Tour starts at once. One with no model now goes on to the car screen, as a race does. |
+| `0x3C66EC` | The car screen takes any series it does not know for the compact one. The heavyweights, which only Crash levels show, get their own number. |
+| `0x30C8E8` | The level starts with the car picked there when it has none of its own. |
+
+Their routine (184 bytes at `0x2398E8`) takes the room of functions of the network library that
+nothing calls, and the word `0xEC` of the file's header keeps PCSX2's CRC. The patch is the same
+for every level, and a level with a car of its own starts at once as before.
+
+ASSUMPTION A-0008. Seen in a hidden PCSX2 (21/12/2026): the whole garage and five of the seven
+series, the choice of colour, Back, Retry, the results, the replay, and the next level with its
+own car; then, from a test ISO the editor built, the whole garage, the super cars, the City Bus
+and, on a level moved to another track, the Fire Truck. Single Event and Team Crush picked their
+cars as always. The user then played that ISO (21/12/2026), and it all worked. Not tried on a
+console. `scripts/resources/tour_car.py` has the details.
+
+**A series can close the level.** The screen is the game's own, so a car the player has not
+unlocked shows as a question mark with what unlocks it and cannot be picked. A player with no car
+of the series cannot start the level, as the user saw with a profile that had no super car yet.
+The editor and the level patches say so. The table at `0x4CD4D0` tells what unlocks each car
+(`FUN_00137fe0`):
+
+| Series | Its first cars |
+| --- | --- |
+| Compact | three from the start: a new profile has these and no other car |
+| Muscle, coupe, sports, super | three at once, when the first race of the series opens on the World Tour: the super cars with the first race in the Far East |
+| Heavyweight | one when all the crashes of the profile add up to $1,000,000 |
+| Special | one for each long task, such as gold in every race |
+
+## A level's own time
+
+The game gives every level the same time: 30 seconds to hit something (`FUN_003933e0`) and 15
+more from the crash until the score is counted, 17 with two players (`FUN_001af450`, in two
+places). The numbers stand in its code, and the screen shows only the last five seconds.
+
+**Time**, in **Goals, car and time** (experimental), gives a level its own, from 5 to 300 seconds
+each. They go in 16 bytes of its [start grid](event-structure.md#the-start-grid-resource-0), at
+`+0x3C0`, which are zeros in all 100 levels: the mark `TIME` and three 32-bit floats, the seconds
+to hit something, after the crash, and after it with two players (2 more, as in the game). The
+export also patches the executable so that the game looks for them there when it sets its two
+clocks (`0x3933E8`, `0x1B0808` and `0x1B0DB0`, with the instruction after each that loads the
+game's own number). A level without the mark keeps the game's times. The routine (176 bytes at
+`0x2399A0`) is also in the room of functions that nothing calls, and the word `0xF0` of the
+header keeps the CRC.
+
+ASSUMPTION A-0007. Seen in a hidden PCSX2 (21/12/2026): a level with 12 seconds to hit something
+ended after 12.0, levels with 6, 40 and 120 seconds after the crash ended when they were over,
+Retry and the replay worked, and a level without its own times kept the 30 and 15. A test ISO the
+editor built did the same from the disc: 60.0 seconds after the crash in a level with 60 (62.0 in
+Team Crush), 40.0 in a moved level with 40, and the user played it. Not tried on a console. More
+time lets more vehicles crash, and the game freezes past 64 of them without
+[its patch](high-density-experiments.md#the-patch-for-more-than-64-crashed-vehicles).
+`scripts/resources/crash_timer.py` has the details.
+
+The editor's five patches of the executable (a moved level's track, the goals' text, more than 64
+crashed vehicles, the World Tour's garage and the times) share no byte, so one ISO can hold them all.
 
 ## How the data were checked
 

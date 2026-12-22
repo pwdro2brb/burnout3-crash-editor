@@ -1,7 +1,9 @@
 """Moving a level to another junction, and finding junctions, on generated roads."""
+from dataclasses import replace
 import math
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -30,12 +32,10 @@ def quad(x0, z0, x1, z1):
 
 
 def replace_section(grid, section):
-    from dataclasses import replace
     return replace(grid, section=section)
 
 
 def replace_wave(wave, **changes):
-    from dataclasses import replace
     return replace(wave, **changes)
 
 
@@ -127,6 +127,66 @@ class RelocateTests(unittest.TestCase):
         self.assertAlmostEqual(pickup[0], 2060, delta=6)
         self.assertAlmostEqual(pickup[1], sg.PICKUP_HEIGHT, places=4)
         self.assertEqual(plan.dropped, [])
+
+    def moved(self, **changes):
+        """The level with other pickups or ramps, moved to the new junction (eastbound): its plan."""
+        return rl.relocate(self.schedule, replace(self.grid, **changes), ROADS, self.old, self.new, approach=4)
+
+    def test_pickups_keep_their_height_over_the_road(self):
+        pickups = tuple(sg.Pickup(0, 1, (5.0, height, -120.0 + 10 * k)) for k, height in
+                        enumerate((1.8, 3.2, 8.0, 14.0, -6.0)))
+        ramp = sg.Ramp((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (5.0, 0.0, -140.0), 1)
+        plan = self.moved(pickups=pickups, ramps=(ramp,))
+        self.assertEqual([round(p.position[1], 3) for p in plan.grid.pickups], [1.8, 3.2, 8.0, 1.8, 1.8])
+        self.assertTrue(any(note.startswith("2 pickups hung where no jump from a ramp takes a car: now they float 1.8")
+                            for note in plan.notes))
+        # Without a ramp a car gets only the pickups it drives through.
+        plan = self.moved(pickups=pickups, ramps=())
+        self.assertEqual([round(p.position[1], 3) for p in plan.grid.pickups], [1.8, 3.2, 1.8, 1.8, 1.8])
+        self.assertFalse(any("hung" in note for note in self.moved(pickups=pickups[:2]).notes))
+
+    def test_a_pickup_far_from_every_road_goes_to_the_nearest_one(self):
+        far, near = sg.Pickup(0, 1, (105.0, 2.5, -120.0)), sg.Pickup(0, 1, (25.0, 2.5, -120.0))
+        plan = self.moved(pickups=(far, near))
+        there, beside = (rl.nearest_road(ROADS, p.position)[2] for p in plan.grid.pickups)
+        self.assertAlmostEqual(there, 0.0)
+        self.assertAlmostEqual(beside, 20.0)
+        self.assertEqual([round(p.position[1], 3) for p in plan.grid.pickups], [2.5, 2.5])
+        self.assertIn("1 pickup would be far from every road there and goes to the nearest one.", plan.notes)
+
+    def test_a_ramp_keeps_its_place_beside_the_lane_its_angle_and_its_height(self):
+        # 3 units to the left of the car's lane (north), turned 20 degrees to the right and 1.5 units up.
+        lane = sg.Ramp((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (5.0, 0.0, -100.0), 2)
+        ramp = replace(sg.turn_ramp(lane, 20), position=(8.0, 1.5, -100.0))
+        moved, = self.moved(ramps=(ramp,)).grid.ramps
+        # At the new place the car comes in along z = -5 to x: its left is where z falls.
+        self.assertAlmostEqual(moved.position[1], 1.5)
+        self.assertAlmostEqual(moved.position[2], -5.0 - 3.0, delta=0.01)
+        self.assertAlmostEqual(moved.at[0], math.cos(math.radians(20)), places=5)
+        self.assertAlmostEqual(moved.at[2], math.sin(math.radians(20)), places=5)
+        self.assertEqual(moved.variant, 2)
+        # A ramp almost at the road's height stands on it.
+        moved, = self.moved(ramps=(replace(ramp, position=(8.0, 0.2, -100.0)),)).grid.ramps
+        self.assertAlmostEqual(moved.position[1], 0.0)
+        # Too far from the lane, or where the game's walls leave no room beside it: on the lane.
+        moved, = self.moved(ramps=(replace(ramp, position=(27.0, 0.0, -100.0)),)).grid.ramps
+        self.assertAlmostEqual(moved.position[2], -5.0)
+        mover = SimpleNamespace(point=lambda p: p, direction=lambda d: d)
+        for is_open, x in ((True, 8.0), (False, 5.0)):
+            walls = SimpleNamespace(open_at=lambda point: is_open)
+            self.assertAlmostEqual(rl._moved_ramp(ramp, ROADS, ROADS, mover, walls).position[0], x)
+        self.assertIsNone(rl._moved_ramp(ramp, ROADS, {"paths": []}, mover, None))
+
+    def test_a_ramp_against_the_traffic_stays_on_its_street(self):
+        # The only road that runs the ramp's way is 200 units away: the one-way street under it counts.
+        roads = {"paths": [road(0, (0, 0, 300), (0, 0, -300)), road(1, (200, 0, -300), (200, 0, 300))]}
+        point, way, rise = rl._beside(roads, (2.0, 0.0, 10.0), (0.0, 1.0))
+        self.assertEqual((round(point[0]), way, rise), (0, (0.0, 1.0), 0.0))
+        # With the other lane of the street beside it, that one counts.
+        roads["paths"].append(road(2, (8, 0, -300), (8, 3, 300)))
+        point, way, rise = rl._beside(roads, (2.0, 0.0, 10.0), (0.0, 1.0))
+        self.assertEqual((round(point[0]), way), (8, (0.0, 1.0)))
+        self.assertAlmostEqual(rise, 0.005)
 
     def test_the_start_gets_the_streaming_section_of_its_new_place(self):
         sections = {4: [((-400, -400), (400, -400), (400, 400), (-400, 400))],

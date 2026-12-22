@@ -588,6 +588,34 @@ class TransferExportTests(unittest.TestCase):
                 transfer=("US_P1_V1", (self.plan.mover,)), waves=self.plan.schedule, big_goals=True)
             self.assertEqual(changes[tt.EXECUTABLE], (exe, gt.patch_goal_text(tt.patch_track_lookup(exe))))
 
+    def test_a_moved_level_takes_its_car_and_its_times_along(self):
+        from editor.test_program_patch import whole_executable, whole_hashes
+        from resources import crash_timer as ct, tour_car as tc
+        from resources.crash_events import bgd_path, stagehed_path
+        whole_hashes(self)
+        exe, car = whole_executable(), tc.car_bytes(("HEVY", "CAR1"))
+        (self.root / tt.EXECUTABLE).write_bytes(exe)
+        for path, offset in ((bgd_path(self.root, "US_C1_V1"), LEVEL), (stagehed_path(self.root), self.event.stage_offset)):
+            data = path.read_bytes()
+            path.write_bytes(data[:offset] + car + data[offset + 16:])
+        self.level = ct.write_times(bgd_path(self.root, "US_C1_V1").read_bytes(), LEVEL, (20, 90))
+        bgd_path(self.root, "US_C1_V1").write_bytes(self.level)          # (times it had before the move)
+        track, stage = self.names[bgd_path(self.root, "US_P1_V1")], self.names[stagehed_path(self.root)]
+        for options, given, times, program in (
+                ({}, ("HEVY", "CAR1"), (20, 90), ()),
+                (dict(tour_car=("COMP", ""), times=(30, 60)), ("COMP", ""), (30, 60),
+                 (ct.patch_crash_timer, tc.patch_tour_car))):
+            with self.subTest(options):
+                changes = self.prepare(**options)
+                edited = changes[track][1]
+                self.assertEqual(ct.read_times(edited, self.host.descriptor), times)
+                self.assertEqual(tc.read_car(edited, self.host.descriptor), given)
+                self.assertEqual(tc.read_car(changes[stage][1], self.event.stage_offset), given)
+                expected = tt.patch_track_lookup(exe)
+                for patch in program:
+                    expected = patch(expected)
+                self.assertEqual(changes[tt.EXECUTABLE], (exe, expected))
+
     def test_what_a_move_to_another_track_refuses(self):
         from resources.native_edit import prepare_many
         lane = self.plan.schedule.waves[0].lanes[0]
@@ -596,7 +624,7 @@ class TransferExportTests(unittest.TestCase):
                                                            lanes=(tram,) + self.plan.schedule.waves[0].lanes[1:]),)
                         + self.plan.schedule.waves[1:])
         with self.assertRaisesRegex(ValueError, "not loaded by this event as a tram"):
-            self.prepare(waves=trams)      # the level does not load the tram: add it in Models and goals
+            self.prepare(waves=trams)      # the level does not load the tram: add it in Models
         with self.assertRaisesRegex(ValueError, "keeps its own start grid"):
             self.prepare(start_grid_from=self.event)
         with self.assertRaisesRegex(ValueError, "already on that track"):
@@ -618,7 +646,7 @@ class TransferExportTests(unittest.TestCase):
         trams = replace(schedule, waves=(first,) + schedule.waves[1:],
                         models={**schedule.models, tw.TRAM_MODEL: tw.TRAM_GROUP})
         track = self.names[bgd_path(self.root, "US_P1_V1")]
-        # Added once the level is on the new track (Models and goals), as on its own track.
+        # Added once the level is on the new track (page Models), as on its own track.
         changes = self.prepare(waves=trams, model_additions=(tw.TRAM_MODEL,))
         self.assertEqual(tw.header_models(changes[track][1], HOST_BLOCK), (tw.TRAM_MODEL,))
         self.assertEqual(tw.read_waves(changes[track][1], HOST_BLOCK).waves, trams.waves)

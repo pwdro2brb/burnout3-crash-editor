@@ -19,6 +19,7 @@ from resources.traffic_waves import density_warning
 
 from editor import theme, user_guide
 from editor.app_paths import home
+from editor.map_view import across
 
 
 EXPORT_DIRECTORY = home() / 'outputs' / 'events'
@@ -232,7 +233,7 @@ def map_to_world(view: tuple[float, float, float], width: float, height: float,
             or span <= 0 or width <= 40 or height <= 50):
         raise ValueError('The top view is not ready to mark a position yet.')
     scale = min(width - 40, height - 50) / span
-    result = cx + (px - width / 2) / scale, cz + (height / 2 - py) / scale
+    result = cx + across(px - width / 2) / scale, cz + (height / 2 - py) / scale
     if not all(math.isfinite(value) for value in result):
         raise ValueError('The marked position is not finite.')
     return result
@@ -509,8 +510,7 @@ class EditorApp:
         ttk.Label(catalog, wraplength=520, style='CardMuted.TLabel',
                   text='The live editor can only create models this event already loaded (up to 12). '
                        'To use a model from another event, replace one in Waves & models (disc) → '
-                       'Models and goals, then play the edited ISO.').grid(row=0, column=0, columnspan=2,
-                                                                            sticky='w', pady=(0, 8))
+                       'Models, then play the edited ISO.').grid(row=0, column=0, columnspan=2, sticky='w', pady=(0, 8))
         self.catalog_table = ttk.Treeview(catalog,
             columns=('model', 'type', 'availability'), show='headings', selectmode='none', height=15)
         for key, title, width in [('model', 'Model', 150), ('type', 'Category', 105),
@@ -1084,7 +1084,7 @@ class EditorApp:
         if width <= 40 or height <= 50 or span <= 0:
             return
         scale = min(width-40,height-50)/span
-        self.map_view = cx-(event.x-px)/scale,cz+(event.y-py)/scale,span
+        self.map_view = cx-across(event.x-px)/scale,cz+(event.y-py)/scale,span
         self._draw_traffic()
 
     def _map_pan_end(self,_event: Any = None) -> None:
@@ -1106,7 +1106,7 @@ class EditorApp:
         new_span = max(2, min(100000, span * factor))
         width, height = self.map_canvas.winfo_width(), self.map_canvas.winfo_height()
         side = min(max(1, width - 40), max(1, height - 50))
-        dx, dz = event.x - width / 2, height / 2 - event.y
+        dx, dz = across(event.x - width / 2), height / 2 - event.y
         self.map_view = (cx + dx / side * (span - new_span),
                          cz + dz / side * (span - new_span), new_span)
         self._draw_traffic()
@@ -1171,8 +1171,8 @@ class EditorApp:
         cx, cz, span = self.map_view
         scale = min(max(1, width - 40), max(1, height - 50)) / span
         def project(point):
-            return width / 2 + (point[0] - cx) * scale, height / 2 - (point[1] - cz) * scale
-        canvas.create_text(10, 10, anchor='nw', text='X →   Z ↑   ·   game units', fill='#5f6875')
+            return width / 2 + across(point[0] - cx) * scale, height / 2 - (point[1] - cz) * scale
+        canvas.create_text(10, 10, anchor='nw', text='← X   Z ↑   ·   game units', fill='#5f6875')
         selected_vehicle = self.selected() or {}
         selected_path = selected_vehicle.get('path')
         for path in paths:
@@ -1240,7 +1240,7 @@ class EditorApp:
             forward = xz(self.player.get('forward'))
             if forward is not None and math.hypot(*forward) > 0.001:
                 length = math.hypot(*forward)
-                canvas.create_line(px, py, px + forward[0] / length * 23,
+                canvas.create_line(px, py, px + across(forward[0]) / length * 23,
                                    py - forward[1] / length * 23, arrow=tk.LAST,
                                    fill='#b43c39', width=3)
             radius = PHYSICS_RANGE * scale

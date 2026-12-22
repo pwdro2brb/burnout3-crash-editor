@@ -10,7 +10,8 @@ ISO can build the edited copy from it (``build_iso``), and several patches can g
 * each patch is laid over the original files on its own, so two patches combine when they
   change different bytes, or the same bytes to the same values (the executable's track
   lookup, which every level moved to another track needs, is the same in all of them, and
-  so are the room for goals above $999,999 and the patch for more than 64 crashed vehicles);
+  so are the room for goals above $999,999, the patch for more than 64 crashed vehicles, the
+  one that reads a level's own times and the one that opens the World Tour's garage);
 * two patches that change one byte to different values are refused, and so are two patches
   that change the same level: taking both would mix two versions of the level;
 * a patch made on top of others (the editor's patch of an ISO it built from an edited ISO)
@@ -23,8 +24,10 @@ header, the descriptor sector and the four resources it points to, in the origin
 edited layout), and its two camera paths (INTRO.KFS by the event key, AFTER.KFS by the level
 number). The executable's track lookup patch (track_transfer.patch_track_lookup) is shared by
 every moved level, its goal text patch (goal_text.patch_goal_text) by every level with a goal
-above $999,999, and its crash guard (crash_guard.patch_crash_guard), which changes nothing until
-64 vehicles have crashed, by every level. Any other changed byte belongs to no level.
+above $999,999, its crash timer (crash_timer.patch_crash_timer) by every level with times of its
+own, its World Tour garage (tour_car.patch_tour_car) by every level whose car the player picks,
+and its crash guard (crash_guard.patch_crash_guard), which changes nothing until 64 vehicles have
+crashed, by every level. Any other changed byte belongs to no level.
 
 ``patch_from_isos`` makes a patch from an edited ISO and the original one (an ISO from any
 earlier version of the editor works: they all change files in place); ``make_patch`` makes one
@@ -42,7 +45,7 @@ import struct
 from typing import Iterable, Mapping
 
 from editor.catalog import decode_identifier, encode_identifier
-from resources import crash_guard as cg, goal_text as gt, track_transfer as tt
+from resources import crash_guard as cg, crash_timer as ct, goal_text as gt, tour_car as tc, track_transfer as tt
 from resources.camera_paths import AFTER, CAMERA_DATA, INTRO, after_key
 from resources.crash_events import (
     FIRST_CRASH, STAGE_KEYS, STAGE_STRIDE, STAGE_TABLE, THRESHOLDS_OFFSET, _read_progression, _read_titles,
@@ -62,6 +65,8 @@ CONTEXT = (STAGEHED, PRGDATA, GLOBALUS, INTRO, AFTER, EXECUTABLE)   # read to te
 SHARED_LOOKUP = "track lookup"   # owner of the executable's track lookup patch
 SHARED_GOALS = "goal text"       # owner of the executable's patch for goals above $999,999
 SHARED_GUARD = "crash guard"     # owner of the executable's patch for more than 64 crashed vehicles
+SHARED_TIMER = "crash timer"     # owner of the executable's patch that reads the levels' own times
+SHARED_GARAGE = "World Tour garage"      # owner of the executable's patch for levels whose car the player picks
 RECORD_SIZE = 0x18               # a level's progression record: pair (track, key), index, mode
 RESOURCE_PAIRS = 0x3BC           # a stage descriptor's four (size, offset) resource pairs
 TRACK_FILE = re.compile(r"TRACKS/(US|EU|AS)/([CMP][0-9]+_V[0-9]+)/GAMEDATA\.BGD")
@@ -194,19 +199,26 @@ def _kfs_parts(kfs: bytes, owners: Mapping[int, int]) -> list[tuple[int, int, in
     return parts
 
 
-def _track_parts(bgd: bytes, keys: Mapping[str, int]) -> list[tuple[int, int, int]]:
-    """(start, end, level) of every part of a track file that belongs to a Crash level's stage."""
+def _level_stages(bgd: bytes, keys: Mapping[str, int]) -> list[tuple[int, int, int]]:
+    """(index, offset, level) of every stage of a track file that is a Crash level's."""
     try:
         stages = stage_offsets(bgd)
     except ValueError:
         return []
-    parts = []
+    found = []
     for index, stage in enumerate(stages):
         level = keys.get(_name(_u64(bgd, stage + STAGE_KEYS + 8)) or "")
         if level is None:
             level = keys.get(_name(_u64(bgd, 8 + 8 * index)) or "")
-        if level is None:
-            continue
+        if level is not None:
+            found.append((index, stage, level))
+    return found
+
+
+def _track_parts(bgd: bytes, keys: Mapping[str, int]) -> list[tuple[int, int, int]]:
+    """(start, end, level) of every part of a track file that belongs to a Crash level's stage."""
+    parts = []
+    for index, stage, level in _level_stages(bgd, keys):
         parts += [(8 + 8 * index, 16 + 8 * index, level), (0x198 + 4 * index, 0x19C + 4 * index, level),
                   (stage, stage + 0x800, level)]
         for resource in range(4):
@@ -221,7 +233,8 @@ def _executable_parts(original: bytes, patched: bytes) -> list[tuple[int, int, s
     more, make ``patched`` out of ``original``; [] for any other change. They share no byte."""
     data, parts = original, []
     for owner, patch in ((SHARED_LOOKUP, tt.patch_track_lookup), (SHARED_GOALS, gt.patch_goal_text),
-                         (SHARED_GUARD, cg.patch_crash_guard)):
+                         (SHARED_GUARD, cg.patch_crash_guard), (SHARED_TIMER, ct.patch_crash_timer),
+                         (SHARED_GARAGE, tc.patch_tour_car)):
         try:
             runs = changed_runs(original, patch(original))
         except ValueError:   # not the release the patch was made for
@@ -233,8 +246,8 @@ def _executable_parts(original: bytes, patched: bytes) -> list[tuple[int, int, s
 
 
 def program_patches(original: bytes, patched: bytes) -> tuple[str, ...]:
-    """The editor's own patches (SHARED_LOOKUP, SHARED_GOALS, SHARED_GUARD) that make the executable
-    ``patched`` out of ``original``."""
+    """The editor's own patches (SHARED_LOOKUP, SHARED_GOALS...) that make the executable ``patched`` out of
+    ``original``."""
     return tuple(dict.fromkeys(owner for _start, _end, owner in _executable_parts(original, patched)))
 
 
@@ -261,6 +274,11 @@ class Context:
             level = self.keys.get(_name(_u64(stagehed, start + STAGE_KEYS + 8)) or "")
             if level is not None:
                 self.rows[row] = level
+        self.cars = self.tour_cars(stagehed)
+        try:
+            self.car_names = tc.read_names(files[GLOBALUS]) if GLOBALUS in files else {}
+        except (ValueError, struct.error):
+            self.car_names = {}
         self.intro = {encode_identifier(key): level for key, level in self.keys.items()}
         self.after = {after_key(level): level for level in self.keys.values()}
 
@@ -316,10 +334,44 @@ class Context:
         return {level for row, level in self.rows.items() if gt.big_goals(
             struct.unpack_from("<3f", stagehed, STAGE_TABLE + row * STAGE_STRIDE + THRESHOLDS_OFFSET))}
 
+    def tour_cars(self, stagehed: bytes) -> dict[int, tuple]:
+        """The World Tour's car of each level in a STAGEHED.BIN (resources/tour_car.py)."""
+        cars = {}
+        for row, level in self.rows.items():
+            try:
+                cars[level] = tc.read_car(stagehed, STAGE_TABLE + row * STAGE_STRIDE)
+            except ValueError:
+                pass
+        return cars
+
+    def new_cars(self, stagehed: bytes | None) -> dict[int, tuple]:
+        """The levels an edited STAGEHED.BIN gives another World Tour car: level -> (category, model)."""
+        if stagehed is None:
+            return {}
+        return {level: car for level, car in self.tour_cars(stagehed).items() if car != self.cars.get(level)}
+
+    def own_times(self, patched_files: Mapping[str, bytes]) -> dict[int, tuple]:
+        """The levels with times of their own in the edited track files (resources/crash_timer.py)."""
+        times = {}
+        for path, data in patched_files.items():
+            if not TRACK_FILE.fullmatch(path):
+                continue
+            for _index, stage, level in _level_stages(data, self.keys):
+                try:
+                    found = ct.read_times(data, stage)
+                except (ValueError, struct.error):
+                    continue
+                if found != ct.GAME_TIMES:
+                    times[level] = found
+        return times
+
 
 def _level_summary(context: Context, found: Mapping[int, set], moved: Mapping[int, str],
-                   big: Iterable[int] = ()) -> tuple[dict, ...]:
+                   edited: Mapping[str, bytes]) -> tuple[dict, ...]:
+    """What the patches tell of each level they change; ``edited``: path -> bytes of the edited files."""
     summary = []
+    big, times = context.big_goals(edited.get(STAGEHED)), context.own_times(edited)
+    cars = context.new_cars(edited.get(STAGEHED))
     for level in sorted(found):
         item = dict(level=level, title=context.title(level), track=context.tracks.get(level, ""),
                     files=sorted(found[level]))
@@ -327,6 +379,10 @@ def _level_summary(context: Context, found: Mapping[int, set], moved: Mapping[in
             item["moved_to_track"] = moved[level]
         if level in big:
             item["big_goals"] = True
+        if level in cars:
+            item["tour_car"] = tc.car_text(cars[level], context.car_names)
+        if level in times:
+            item["times"] = list(times[level])
         summary.append(item)
     return tuple(summary)
 
@@ -338,15 +394,19 @@ def make_patch(original_files: Mapping[str, bytes], patched_files: Mapping[str, 
     ``original_files`` holds the original of every edited file and the CONTEXT files that exist.
     ``levels`` keeps only the bytes of those level numbers (and the executable's track lookup
     when one of them is moved to another track, its goal text room when one has a goal above
-    $999,999, and its crash guard); a changed byte that belongs to no level then stops the
-    patch, since it could be needed by any level.
+    $999,999, its crash timer when one has times of its own, its World Tour garage when the
+    player picks the car of one, and its crash guard); a changed byte that belongs to no level
+    then stops the patch, since it could be needed by any level.
     """
     context = Context(original_files)
     wanted = None if levels is None else set(levels)
     if wanted is not None and not wanted <= set(context.tracks):
         raise ValueError("Levels run from 1 to 100.")
     moved = context.moved(patched_files.get(PRGDATA))
-    big = context.big_goals(patched_files.get(STAGEHED))
+    cars = context.new_cars(patched_files.get(STAGEHED))
+    needed = {SHARED_LOOKUP: set(moved), SHARED_GOALS: context.big_goals(patched_files.get(STAGEHED)),
+              SHARED_TIMER: set(context.own_times(patched_files)),
+              SHARED_GARAGE: {level for level, car in cars.items() if tc.opens_garage(car)}}
     files, found, program = [], {}, ()
     for path in sorted(patched_files):
         original, patched = original_files[path], patched_files[path]
@@ -362,8 +422,8 @@ def make_patch(original_files: Mapping[str, bytes], patched_files: Mapping[str, 
                 if not owner:
                     raise ValueError(f"{path} has changes at 0x{run[0]:X} that belong to no level; "
                                      "make a patch of the whole ISO instead.")
-                if (owner & wanted or (SHARED_LOOKUP in owner and any(level in moved for level in wanted))
-                        or (SHARED_GOALS in owner and big & wanted) or SHARED_GUARD in owner):
+                if (owner & wanted or SHARED_GUARD in owner
+                        or any(name in owner and levels & wanted for name, levels in needed.items())):
                     keep.append((run, owner))
             if not keep:
                 continue
@@ -384,7 +444,7 @@ def make_patch(original_files: Mapping[str, bytes], patched_files: Mapping[str, 
     if len(title) > MAX_TITLE:
         raise ValueError(f"Use a title of at most {MAX_TITLE} characters.")
     exe = original_files.get(EXECUTABLE)
-    return Patch(title, tuple(files), _level_summary(context, found, moved, big),
+    return Patch(title, tuple(files), _level_summary(context, found, moved, patched_files),
                  sha256(exe) if exe is not None else "", notes, program)
 
 
@@ -463,7 +523,7 @@ def combine(original_files: Mapping[str, bytes], patches: Iterable[Patch]) -> tu
         for level in alone | continued:
             claims[level] = patch.title
     result = {path: data for path, data in current.items() if data != original_files[path]}
-    return result, _level_summary(context, found, moved, context.big_goals(result.get(STAGEHED)))
+    return result, _level_summary(context, found, moved, result)
 
 
 # --- files -----------------------------------------------------------------------------------------
@@ -565,17 +625,22 @@ def moved_mark(item) -> str:
     return f"moved to {track}, {alone}NOT VALIDATED"
 
 
+def level_line(item) -> str:
+    """One line on a level of a patch's list: its number, its title and what is special about it."""
+    marks = [moved_mark(item)] if moved_mark(item) else []
+    if item.get("big_goals"):
+        marks.append(f"goals above ${gt.MAX_GOAL:,}")
+    if item.get("tour_car"):
+        marks.append(f"World Tour car: {item['tour_car']}")
+    times = item.get("times")
+    if isinstance(times, (list, tuple)) and len(times) == 2:
+        marks.append(f"own time: {times[0]} s to hit something, {times[1]} s after the crash")
+    return f"{item.get('level', '?')}. {item.get('title', '')}" + (f" ({'; '.join(marks)})" if marks else "")
+
+
 def describe(patch: Patch) -> str:
     """One line per level the patch changes (as recorded when it was made)."""
-    lines = []
-    for item in patch.levels:
-        line = f"{item.get('level', '?')}. {item.get('title', '')}"
-        marks = [moved_mark(item)] if moved_mark(item) else []
-        if item.get("big_goals"):
-            marks.append(f"goals above ${gt.MAX_GOAL:,}")
-        if marks:
-            line += f" ({'; '.join(marks)})"
-        lines.append(line)
+    lines = [level_line(item) for item in patch.levels]
     if SHARED_GUARD in patch.program:
         lines.append(GUARD_LINE)        # ASSUMPTION A-0006 (crash_guard.py)
     return "\n".join(lines) if lines else "No level (other changes only)."

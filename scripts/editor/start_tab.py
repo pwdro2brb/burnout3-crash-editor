@@ -12,18 +12,18 @@ from tkinter import messagebox
 
 from editor import theme
 from editor.camera_tools import CAMERA_NAMES, DRAWN, OWN, ROAD, Cameras, CameraTools, crash_centre
+from editor.map_view import across
 from resources import junctions as jn, relocate as rl, second_start
 from resources import start_grid as sg
 from resources import stream_sections as ss
 from resources import track_transfer as tt
 from resources import track_walls as tw
 from resources.crash_events import bgd_path
-from resources.native_roads import nearest_on_line
+from resources.native_roads import height_over_road, nearest_on_line
 from resources.traffic_waves import read_waves, without_traffic, write_waves
 
-HELP = ("Where the cars start (the second one in the two-player modes), the bonus pickups and the ramps of this "
-        "event. Select one, click \"Place on map\" "
-        "and click a road: pickups float above it, cars and ramps face along it (Flip turns them around). "
+HELP = ("Where the cars start (the second one in the two-player modes), the bonus pickups and the ramps. Select one, "
+        "click \"Place on map\" and click a road: cars and ramps face along it (Flip turns them around). "
         "Pickups in grey do not appear in a normal Crash. Undo all brings the original back.")
 MOVE_HELP = ("Takes the start, pickups, ramps, traffic and cameras to a junction (green ring: no level there; click "
              "it to choose it) or to any road spot, on this track or, experimentally, on another one.")
@@ -43,6 +43,8 @@ KIND_SHORT = ("B", "$", "$$", "$$$", "S", "x2", "x4", "G", "St")
 KIND_COLOURS = ("#2e86de", "#2a9d8f", "#2a9d8f", "#2a9d8f", "#5d6b7b", "#e9a03b", "#d1495b", "#8e5bd0", "#5d6b7b")
 MODE_NAMES = {1: "normal", 2: "A", 4: "B"}
 CARS = ("start", "second")   # the rows of the player's car and of the second player's (Team Crush, Double Impact)
+ITEMS = ("pickup", "ramp")   # the rows of the items that can stand anywhere
+TURN = 15                    # degrees a ramp turns with each click
 TWO_PLAYERS = 2 | 4          # the modes with a second car
 FAR_START = 100.0   # beyond this the event's traffic is probably far from the car
 PICK_RADIUS = 14    # pixels
@@ -268,6 +270,7 @@ class StartTab(CameraTools):
         # What to do with them, under the list: the pickups and ramps, moving the level, its cameras.
         self.tools = ttk.Notebook(left)
         self.tools.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        self.tools.bind("<<NotebookTabChanged>>", self._fit_tools)
         self.item_page, self.move_page, self.camera_page = (
             ttk.Frame(self.tools, style="Card.TFrame", padding=8) for _ in range(3))
         for tool, label in ((self.item_page, "Pickups and ramps"), (self.move_page, "Move level"),
@@ -276,19 +279,35 @@ class StartTab(CameraTools):
             self.tools.add(tool, text=label)
 
         kind_row = new_row(self.item_page, 0)
-        ttk.Label(kind_row, text="Pickup", style="Card.TLabel").pack(side="left")
-        self.kind = ttk.Combobox(kind_row, state="readonly", width=13, values=sg.KINDS)
+        self.item_name = tk.StringVar(value="Pickup")
+        ttk.Label(kind_row, textvariable=self.item_name, style="Card.TLabel", width=6).pack(side="left")
+        self.kind = ttk.Combobox(kind_row, state="readonly", width=15, values=sg.KINDS)
         self.kind.pack(side="left", padx=6)
-        self.mode_vars = {}
+        self.mode_vars, self.mode_boxes = {}, []
         for bit, name in MODE_NAMES.items():
             var = tk.BooleanVar(value=bit == sg.NORMAL_MODE)
             self.mode_vars[bit] = var
-            ttk.Checkbutton(kind_row, text=name, variable=var, style="Card.TCheckbutton").pack(side="left")
-        buttons(kind_row, ("Apply", self.apply_pickup, "Small.TButton"))
-        buttons(new_row(self.item_page, 1), ("+ Pickup", self.add_pickup, "Small.TButton"),
+            self.mode_boxes.append(ttk.Checkbutton(kind_row, text=name, variable=var, style="Card.TCheckbutton"))
+            self.mode_boxes[-1].pack(side="left")
+        height_row = new_row(self.item_page, 1)
+        ttk.Label(height_row, text="Height over road", style="Card.TLabel").pack(side="left")
+        self.height = ttk.Entry(height_row, width=5)
+        self.height.pack(side="left", padx=6)
+        self.height.bind("<Return>", lambda _e: self.apply_item())
+        _apply, *self.turn_buttons = buttons(
+            height_row, ("Apply", self.apply_item, "Small.TButton"),
+            (f"↶ {TURN}°", lambda: self.turn(-TURN), "Small.TButton"),
+            (f"{TURN}° ↷", lambda: self.turn(TURN), "Small.TButton"))
+        self.anywhere = tk.BooleanVar(value=False)
+        ttk.Checkbutton(self.item_page, text="Place them anywhere, not only on a lane",
+                        variable=self.anywhere, style="Card.TCheckbutton", command=self.show_hint).grid(
+            row=2, column=0, sticky="w", pady=(6, 0))
+        buttons(new_row(self.item_page, 3), ("+ Pickup", self.add_pickup, "Small.TButton"),
                 ("+ Ramp", self.add_ramp, "Small.TButton"),
                 ("Remove all vehicles, pickups…", self.clear_level, "Small.TButton"))
-        copy_row = new_row(self.item_page, 2)
+        self.item_note = self.note_label(self.item_page)
+        self.item_note.grid(row=5, column=0, sticky="w", pady=(4, 0))
+        copy_row = new_row(self.item_page, 4)
         ttk.Label(copy_row, text="Copy all from", style="Card.TLabel").pack(side="left")
         self.source = ttk.Combobox(copy_row, state="readonly", width=24)
         self.source.pack(side="left", padx=6)
@@ -335,8 +354,14 @@ class StartTab(CameraTools):
     def note_label(self, parent, style="CardMuted.TLabel", **options):
         """A label whose text wraps at the width of the left column."""
         label = ttk.Label(parent, style=style, wraplength=400, justify="left", **options)
+        label.bind("<Configure>", self._fit_tools)
         self._notes.append(label)
         return label
+
+    def _fit_tools(self, _event=None):
+        """The open page of tools takes only the height it needs (a notebook takes that of its tallest page), and
+        the list above it gets the rest."""
+        self.tools.configure(height=self.tools.nametowidget(self.tools.select()).winfo_reqheight())
 
     # --- data -------------------------------------------------------------------
 
@@ -614,7 +639,7 @@ class StartTab(CameraTools):
                         values=(f"Pickup · {pickup.label}", _modes_text(pickup.modes), self._where(pickup.position)))
         for index, ramp in enumerate(grid.ramps):
             tree.insert("", "end", iid=f"ramp:{index}",
-                        values=(f"Ramp (variant {ramp.variant})", "all", self._where(ramp.position)))
+                        values=(f"Ramp · {ramp.label.lower()}", "all", self._where(ramp.position)))
         for iid, values in self.camera_rows():
             tree.insert("", "end", iid=iid, values=values)
         iid = self._iid(self.selected)
@@ -677,36 +702,135 @@ class StartTab(CameraTools):
         self._show_item_fields()
         self.draw()
 
-    def _show_item_fields(self):
-        """The fields of the selected pickup or camera point, in the page that has them."""
-        self.show_point_fields()
+    def _chosen(self):
+        """The selected pickup or ramp, or None."""
         kind, index = (self.selected or ("start",))[0], (self.selected or ("start",))[-1]
-        if kind in CAMERA_NAMES:
+        if self.grid is None or kind not in ITEMS:
+            return None
+        items = self.grid.pickups if kind == "pickup" else self.grid.ramps
+        return items[index] if index < len(items) else None
+
+    def _show_item_fields(self):
+        """The fields of the selected pickup, ramp or camera point, in the page that has them."""
+        self.show_point_fields()
+        item = self._chosen()
+        if self.selected and self.selected[0] in CAMERA_NAMES:
             self.tools.select(self.camera_page)
-        elif kind == "pickup" and self.grid is not None and index < len(self.grid.pickups):
+        elif item is not None:
             self.tools.select(self.item_page)
-            pickup = self.grid.pickups[index]
-            self.kind.set(sg.KINDS[pickup.kind])
+        ramp = isinstance(item, sg.Ramp)
+        self.item_name.set("Ramp" if ramp else "Pickup")
+        self.kind.configure(values=sg.RAMP_KINDS if ramp else sg.KINDS)
+        for box in self.mode_boxes:
+            box.state(["disabled" if ramp else "!disabled"])      # (every mode has the ramps)
+        for button in self.turn_buttons:
+            button.state(["!disabled" if ramp else "disabled"])
+        if ramp:
+            self.kind.set(item.label if item.label in sg.RAMP_KINDS else "")
+        elif item is not None:
+            self.kind.set(sg.KINDS[item.kind])
             for bit, var in self.mode_vars.items():
-                var.set(bool(pickup.modes & bit))
+                var.set(bool(item.modes & bit))
+        elif self.kind.get() not in sg.KINDS:
+            self.kind.set("")
+        self.height.delete(0, "end")
+        self.height.insert(0, self._height_text(item))
+        note = "" if item is None else self._about(item)
+        self.item_note.configure(text=note)
+        (self.item_note.grid if note else self.item_note.grid_remove)()
+
+    # --- height -------------------------------------------------------------------
+
+    def height_of(self, item):
+        """How high a pickup or a ramp is over the road below it; None without roads."""
+        return height_over_road(self._paths(), item.position, 1.0 if isinstance(item, sg.Pickup) else -sg.LOWEST)
+
+    def _height_text(self, item):
+        height = None if item is None else self.height_of(item)
+        return "" if height is None else f"{height:.1f}".replace("-0.0", "0.0")
+
+    def _kept_height(self, item):
+        """The height over the road that a pickup or a ramp takes along to a new place: its own, or the usual one
+        when that one says nothing (its road is far below, say)."""
+        height, ramp = self.height_of(item), isinstance(item, sg.Ramp)
+        if (height is None or not sg.LOWEST <= height <= sg.HIGHEST
+                or ramp and abs(height) < rl.ON_ROAD_HEIGHT):
+            return 0.0 if ramp else sg.PICKUP_HEIGHT
+        return height
+
+    def _about(self, item):
+        """What a pickup or a ramp does where it is."""
+        height, walls = self.height_of(item) or 0.0, self.walls()
+        closed = walls is not None and not walls.open_at(item.position)
+        if isinstance(item, sg.Ramp):
+            length, width, left, right = item.size
+            text = f"{length:g} units long and {width:g} wide; it rises " + (
+                f"{left:g}." if left == right else f"{left:g} on its left side and {right:g} on its right.")
+            if height >= 1.0:
+                text += (" ⚠ In the air it stops nobody: a car drives under it, and only a car that comes down on it "
+                         "(after another ramp, say) drives on it.")
+            return text + (" ⚠ The game's walls keep the cars away from this place." if closed else "")
+        text = ("A car gets it only in a jump: off the tall ramp it rises 4 to 6 units."
+                if height > rl.LOW_PICKUP else "")
+        return text + (" " if text and closed else "") + (
+            "This place is outside the roads the game leaves open: a car gets there only by flying." if closed else "")
 
     # --- edits --------------------------------------------------------------------
 
-    def apply_pickup(self):
-        if self.grid is None or not self.selected or self.selected[0] != "pickup":
-            self.window.status.set("Select a pickup first.")
+    def _with_item(self, item):
+        """The start grid with ``item`` in the place of the selected pickup or ramp."""
+        kind, index = self.selected
+        name = f"{kind}s"
+        items = list(getattr(self.grid, name))
+        items[index] = item
+        return replace(self.grid, **{name: tuple(items)})
+
+    def apply_item(self):
+        """Give the selected pickup or ramp the kind, the modes and the height of the fields."""
+        item, status = self._chosen(), self.window.status
+        if item is None:
+            status.set("Select a pickup or a ramp first.")
             return
-        if self.kind.get() not in sg.KINDS:
-            self.window.status.set("Choose the pickup type.")
+        name, names = self.selected[0], sg.RAMP_KINDS if isinstance(item, sg.Ramp) else sg.KINDS
+        if self.kind.get() not in names:
+            status.set(f"Choose the {name} type.")
             return
-        modes = sum(bit for bit, var in self.mode_vars.items() if var.get())
-        if not modes:
-            self.window.status.set("Tick at least one Crash mode for the pickup.")
+        kind = names.index(self.kind.get())
+        if name == "ramp":
+            new = replace(item, variant=kind)
+        else:
+            modes = sum(bit for bit, var in self.mode_vars.items() if var.get())
+            if not modes:
+                status.set("Tick at least one Crash mode for the pickup.")
+                return
+            new = replace(item, kind=kind, modes=modes)
+        text, now = self.height.get().strip(), self.height_of(item)
+        if text != self._height_text(item):
+            if now is None:
+                status.set("The roads of this track could not be read, so a height over them says nothing.")
+                return
+            try:
+                height = float(text.replace(",", "."))
+            except ValueError:
+                height = math.nan
+            if not sg.LOWEST <= height <= sg.HIGHEST:
+                status.set(f"The height over the road is a number from {sg.LOWEST:g} to {sg.HIGHEST:g}.")
+                return
+            x, y, z = item.position
+            new = replace(new, position=(x, y + height - now, z))
+        text = self._height_text(new)
+        what = new.label.lower() if name == "ramp" else new.label
+        self._set(self._with_item(new), f"{name.title()} {self.selected[1] + 1} is now {what}"
+                                        + (f", {text} units over the road." if text else "."))
+
+    def turn(self, degrees):
+        """Turn the selected ramp on its spot (to the right on the map for positive ``degrees``)."""
+        ramp = self._chosen()
+        if not isinstance(ramp, sg.Ramp):
+            self.window.status.set("Select a ramp to turn it.")
             return
-        index = self.selected[1]
-        pickups = list(self.grid.pickups)
-        pickups[index] = replace(pickups[index], kind=sg.KINDS.index(self.kind.get()), modes=modes)
-        self._set(replace(self.grid, pickups=tuple(pickups)), f"Pickup {index + 1} is now {sg.KINDS[pickups[index].kind]}.")
+        self._set(self._with_item(sg.turn_ramp(ramp, degrees)),
+                  f"Ramp {self.selected[1] + 1} turned {abs(degrees)}° to the {'right' if degrees > 0 else 'left'}.")
 
     def toggle_placing(self):
         if self.grid is None or not self.selected:
@@ -718,10 +842,21 @@ class StartTab(CameraTools):
         self._stop_picking()
         self._stop_drawing()
         self.placing = not self.placing
-        where = "the map" if self.selected[0] in CAMERA_NAMES else "a road"
-        self.hint.set(f"Click {where} to place the selected item (click Place on map again to cancel)"
-                      if self.placing else MAP_HINT)
+        self.show_hint()
         self.canvas.configure(cursor="crosshair" if self.placing else "")
+
+    def _free(self):
+        """Whether the selected item goes where the map is clicked, not on the nearest road."""
+        return bool(self.selected) and (self.selected[0] in CAMERA_NAMES
+                                        or self.selected[0] in ITEMS and self.anywhere.get())
+
+    def show_hint(self):
+        """Say what a click on the map does while an item is being placed."""
+        if self.placing:
+            where = "the map" if self._free() else "a road"
+            self.hint.set(f"Click {where} to place the selected item (click Place on map again to cancel)")
+        elif self.drawing is None and not self.picking_spot:
+            self.hint.set(MAP_HINT)
 
     def _beside(self, grid):
         """``grid`` with the second player's car beside the first, on the best lane there."""
@@ -730,8 +865,9 @@ class StartTab(CameraTools):
         return grid if place is None else replace(grid, second=place.car)
 
     def place_at(self, point, direction):
-        """Move the selected item to a road ``point``; ``direction`` is the road's direction there."""
-        grid, selected = self.grid, self.selected
+        """Move the selected item to ``point``, on a road or (a pickup or a ramp, ``anywhere``) beside it at its
+        height; ``direction`` is the road's direction there. A pickup and a ramp keep their height over the road."""
+        grid, selected, where = self.grid, self.selected, self._where(point)
         if grid is None or not selected:
             return False
         if selected[0] in CARS:
@@ -742,19 +878,21 @@ class StartTab(CameraTools):
                 what = "The start" + (", with the second player's car beside it," if new.second is not None else "")
             else:
                 new, what = sg.place_second(grid, point, direction), "The second player's car"
-        elif selected[0] == "pickup":
-            pickups = list(grid.pickups)
-            pickups[selected[1]] = sg.place_pickup(pickups[selected[1]], point)
-            new, what = replace(grid, pickups=tuple(pickups)), f"Pickup {selected[1] + 1}"
         else:
-            ramps = list(grid.ramps)
-            old = ramps[selected[1]]
-            if sum(a * b for a, b in zip(direction, old.at)) < 0:
-                direction = tuple(-v for v in direction)
-            ramps[selected[1]] = sg.place_ramp(old, point, direction)
-            new, what = replace(grid, ramps=tuple(ramps)), f"Ramp {selected[1] + 1}"
+            old = self._chosen()
+            height = self._kept_height(old)
+            if selected[0] == "pickup":
+                item, usual = sg.place_pickup(old, point, height), sg.PICKUP_HEIGHT
+            else:
+                heading = (old.at[0], old.at[2]) if self.anywhere.get() else None      # (it keeps its angle there)
+                if sum(a * b for a, b in zip(direction, old.at)) < 0:
+                    direction = tuple(-v for v in direction)
+                item, usual = sg.place_ramp(old, point, direction, heading=heading, height=height), 0.0
+            new, what = self._with_item(item), f"{selected[0].title()} {selected[1] + 1}"
+            if abs(height - usual) >= 0.5:
+                where += f", {height:.1f} units over the road"
         self._stop_placing()
-        return self._set(new, f"{what} moved to {self._where(point)}.")
+        return self._set(new, f"{what} moved to {where}.")
 
     def _stop_placing(self):
         if self.placing:
@@ -777,10 +915,19 @@ class StartTab(CameraTools):
             self._set(sg.place_second(grid, grid.second.position, tuple(-v for v in grid.second.at)),
                       "The second player's car now starts facing the other way.")
         else:
-            ramps = list(grid.ramps)
-            ramp = ramps[selected[1]]
-            ramps[selected[1]] = replace(ramp, right=tuple(-v for v in ramp.right), at=tuple(-v for v in ramp.at))
-            self._set(replace(grid, ramps=tuple(ramps)), f"Ramp {selected[1] + 1} turned around.")
+            ramp = self._chosen()
+            ramp = replace(ramp, right=tuple(-v for v in ramp.right), at=tuple(-v for v in ramp.at))
+            self._set(self._with_item(ramp), f"Ramp {selected[1] + 1} turned around.")
+
+    def _ahead(self, distance=40.0):
+        """Where a new item goes until it is placed: (point ahead of the car at the road's height, the road's
+        direction there)."""
+        x, _y, z = (self.grid.position[k] + self.grid.at[k] * distance for k in range(3))
+        _gap, (_x, height, _z), direction = self._road_near((x, 0.0, z))
+        return (x, height, z), direction
+
+    def _click_where(self):
+        return f"Click {'the map' if self.anywhere.get() else 'a road'} to place it."
 
     def add_pickup(self):
         grid = self.grid
@@ -789,10 +936,9 @@ class StartTab(CameraTools):
         if self.selected and self.selected[0] == "pickup":
             pickup = grid.pickups[self.selected[1]]
         else:
-            ahead = tuple(grid.position[k] + grid.at[k] * 40.0 for k in range(3))
-            pickup = sg.place_pickup(sg.Pickup(0, sg.NORMAL_MODE, (0.0, 0.0, 0.0)), ahead)
+            pickup = sg.place_pickup(sg.Pickup(0, sg.NORMAL_MODE, (0.0, 0.0, 0.0)), self._ahead()[0])
         if self._set(replace(grid, pickups=grid.pickups + (pickup,)),
-                     f"Pickup added ({pickup.label}). Click a road to place it."):
+                     f"Pickup added ({pickup.label}). {self._click_where()}"):
             self.selected = ("pickup", len(self.grid.pickups) - 1)
             self.refresh()
             self.placing = False
@@ -802,9 +948,13 @@ class StartTab(CameraTools):
         grid = self.grid
         if grid is None:
             return
-        ahead = tuple(grid.position[k] + grid.at[k] * 40.0 for k in range(3))
-        ramp = sg.Ramp(grid.right, grid.up, grid.at, ahead, 0)
-        if self._set(replace(grid, ramps=grid.ramps + (ramp,)), "Ramp added. Click a road to place it."):
+        if self.selected and self.selected[0] == "ramp":
+            ramp = grid.ramps[self.selected[1]]
+        else:
+            ramp = sg.place_ramp(sg.Ramp(grid.right, grid.up, grid.at, grid.position, 0), *self._ahead(),
+                                 heading=(grid.at[0], grid.at[2]))
+        if self._set(replace(grid, ramps=grid.ramps + (ramp,)),
+                     f"Ramp added ({ramp.label.lower()}). {self._click_where()}"):
             self.selected = ("ramp", len(self.grid.ramps) - 1)
             self.refresh()
             self.placing = False
@@ -1073,7 +1223,7 @@ class StartTab(CameraTools):
         scale = min(width - 20, height - 20) / span
 
         def project(p):
-            return width / 2 + (p[0] - cx) * scale, height / 2 - (p[2] - cz) * scale
+            return width / 2 + across(p[0] - cx) * scale, height / 2 - (p[2] - cz) * scale
 
         return project, scale
 
@@ -1083,7 +1233,7 @@ class StartTab(CameraTools):
         if frame is None:
             return None
         (cx, cz, _span), scale = self.view, frame[1]
-        return (cx + (px - self.canvas.winfo_width() / 2) / scale,
+        return (cx + across(px - self.canvas.winfo_width() / 2) / scale,
                 cz - (py - self.canvas.winfo_height() / 2) / scale)
 
     def draw(self):
@@ -1137,9 +1287,14 @@ class StartTab(CameraTools):
             x, y = project(ramp.position)
             ax, az = ramp.at[0], ramp.at[2]
             length = math.hypot(ax, az) or 1.0
-            ux, uy = ax / length, -az / length
+            ux, uy = across(ax) / length, -az / length
             big = f"ramp:{index}" == selected
             size = 11 if big else 8
+            if ramp.size[0] * scale > 2 * size:      # (close enough to see how much of the road it takes)
+                long, wide = ramp.size[0] / 2, ramp.size[1] / 2
+                c.create_polygon(*(v for a, b in ((-1, -1), (-1, 1), (1, 1), (1, -1)) for v in project(
+                    [ramp.position[k] + ramp.at[k] * long * a + ramp.right[k] * wide * b for k in range(3)])),
+                    outline="#e9a03b", fill="", width=2 if big else 1.5, tags=("item", f"ramp:{index}"))
             c.create_polygon(x + ux * size, y + uy * size, x - ux * size - uy * size * 0.7,
                              y - uy * size + ux * size * 0.7, x - ux * size + uy * size * 0.7,
                              y - uy * size - ux * size * 0.7, fill="#e9a03b",
@@ -1180,6 +1335,15 @@ class StartTab(CameraTools):
         if math.sqrt(sum(v * v for v in direction)) < 1e-6:
             return None
         return point, direction
+
+    def free_point(self, x, y):
+        """(world point at the height of the road there, the road's direction) under canvas (x, y), on a road or
+        not, or None."""
+        at = self.map_point(x, y)
+        if at is None:
+            return None
+        _gap, (_x, height, _z), direction = self._road_near((at[0], 0.0, at[1]))
+        return (at[0], height, at[1]), direction
 
     def toggle_spot(self):
         """Pick a road spot on the map: the level can move to any point of a road, not only junctions."""
@@ -1233,9 +1397,10 @@ class StartTab(CameraTools):
             return
         if self.placing:
             self._press = self._drag = None
-            found = self.road_point(event.x, event.y)
+            found = (self.free_point if self._free() else self.road_point)(event.x, event.y)
             if found is None:
-                self.window.status.set("Click closer to a road.")
+                self.window.status.set("Click closer to a road" + (
+                    ", or tick \"Place them anywhere\"." if self.selected[0] in ITEMS else "."))
                 return
             self.place_at(*found)
             return
@@ -1288,7 +1453,7 @@ class StartTab(CameraTools):
         _, scale = frame
         dx, dy = event.x - self._drag[0], event.y - self._drag[1]
         cx, cz, span = self.view
-        self.view = (cx - dx / scale, cz + dy / scale, span)
+        self.view = (cx - across(dx) / scale, cz + dy / scale, span)
         self._drag = (event.x, event.y)
         self.draw()
 

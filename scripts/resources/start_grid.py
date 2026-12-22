@@ -14,8 +14,14 @@ Evidence (USA disc, all 100 Crash events; see docs/event-structure.md):
   exactly the pickups with mask bit 1 were created, and they float about 1.8
   units above the road.
 * The second list follows the pickups and holds ``+0x3FC`` **ramps** of 0x50
-  bytes: a transform and a variant word (0–3); the loader creates them with the
-  model ``ramp``. They sit on the road and face along it.
+  bytes: a transform and a variant word (0–3), which gives the ramp its size
+  (RAMP_SIZES, from FUN_003a1eb0). The game's own 81 ramps stand on the road,
+  up to 13 units beside a lane and up to 42 degrees off its direction. Only the
+  players' cars look for a ramp (FUN_003a1d10: the nearest one within 20 units).
+  A ramp in the air stops nobody: in the game a car drives under one raised 1 unit
+  or more, and drives on one it comes down on after a jump.
+* Pickups float anywhere: 5 % of the original ones hang 7 to 20 units over the road,
+  where a car flies off a ramp or a drop.
 * The loader keeps room for 20 pickups and 5 ramps (object arrays at +0x000
   and +0x140 of its state), and the lists must stay inside the 0x800 bytes.
 
@@ -51,6 +57,10 @@ KINDS = ("Boost", "Cash (small)", "Cash (medium)", "Cash (large)", "Skull multip
 MODEL_NAMES = ("pickup_boost", "pickup_score01", "pickup_score02", "pickup_score03",
                "pickup_multiplier_skull", "pickup_multiplierx2", "pickup_multiplierx4",
                "pickup_gamebreaker", "pickup_stealer")
+RAMP_KINDS = ("Low", "Tall", "High right side", "High left side")
+# Length, width, and how high the left and the right side end, as the driver sees them.
+RAMP_SIZES = ((8.0, 6.0, 1.2, 1.2), (12.0, 8.0, 3.0, 3.0), (14.0, 5.1, 1.0, 3.2), (14.0, 5.1, 3.2, 1.0))
+LOWEST, HIGHEST = -3.0, 60.0                      # heights over the road to choose (the game's own: -0.4 to 20.2)
 NORMAL_MODE = 1                                   # the mode a normal Crash session uses
 MODES = {1: "normal Crash", 2: "other mode A", 4: "other mode B"}
 
@@ -76,6 +86,15 @@ class Ramp:
     at: Vector
     position: Vector
     variant: int = 0
+
+    @property
+    def label(self) -> str:
+        return RAMP_KINDS[self.variant] if 0 <= self.variant < len(RAMP_KINDS) else f"kind {self.variant}"
+
+    @property
+    def size(self) -> tuple[float, float, float, float]:
+        """Its entry in RAMP_SIZES."""
+        return RAMP_SIZES[self.variant if 0 <= self.variant < len(RAMP_SIZES) else 0]
 
 
 @dataclass(frozen=True)
@@ -311,15 +330,30 @@ def place_second(grid: StartGrid, point, direction) -> StartGrid:
     return replace(grid, second=Car(*frame(direction, level=True), tuple(float(v) for v in point)))
 
 
-def place_pickup(pickup: Pickup, point) -> Pickup:
-    """The pickup floats PICKUP_HEIGHT above ``point`` (a road point)."""
-    return replace(pickup, position=(float(point[0]), float(point[1]) + PICKUP_HEIGHT, float(point[2])))
+def place_pickup(pickup: Pickup, point, height: float = PICKUP_HEIGHT) -> Pickup:
+    """The pickup floats ``height`` above ``point`` (a road point, or one beside it at the road's height)."""
+    return replace(pickup, position=(float(point[0]), float(point[1]) + height, float(point[2])))
 
 
-def place_ramp(ramp: Ramp, point, direction) -> Ramp:
-    """The ramp stands on ``point`` facing ``direction``, tilted with the road."""
+def place_ramp(ramp: Ramp, point, direction, *, heading=None, height: float = 0.0) -> Ramp:
+    """The ramp stands ``height`` over ``point``, tilted with the road that runs along ``direction`` there. It faces
+    along the road or, with ``heading`` ((x, z), seen from above), that way on the same slope."""
     right, up, at = frame(direction, level=False)
-    return replace(ramp, right=right, up=up, at=at, position=tuple(float(v) for v in point))
+    if heading is not None:
+        flat = (float(heading[0]), 0.0, float(heading[1]))
+        rise = sum(a * b for a, b in zip(flat, up))
+        at = _unit(tuple(a - b * rise for a, b in zip(flat, up)))
+        right = _unit(_cross(up, at))
+    return replace(ramp, right=right, up=up, at=at,
+                   position=(float(point[0]), float(point[1]) + height, float(point[2])))
+
+
+def turn_ramp(ramp: Ramp, degrees: float) -> Ramp:
+    """The ramp turned on its spot, to the driver's right (clockwise on the map) for positive ``degrees``."""
+    c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+    # (The row called right points to the driver's left: seen from above, X grows to the left when Z grows up.)
+    return replace(ramp, right=_unit(tuple(r * c + a * s for r, a in zip(ramp.right, ramp.at))),
+                   at=_unit(tuple(a * c - r * s for r, a in zip(ramp.right, ramp.at))))
 
 
 def copy_grid(data: bytes, target: int, source: int) -> bytes:
