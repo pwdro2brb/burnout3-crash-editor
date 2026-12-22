@@ -114,9 +114,11 @@ for every level, and a level with a car of its own starts at once as before.
 
 ASSUMPTION A-0008. Seen in a hidden PCSX2 (21/12/2026): the whole garage and five of the seven
 series, the choice of colour, Back, Retry, the results, the replay, and the next level with its
-own car. The screen is the game's own, so a car the player has not unlocked shows as a question
-mark with what unlocks it and cannot be picked, and a player with no car of the series cannot
-start the level. Not tried on a console. `scripts/resources/tour_car.py` has the details.
+own car; then, from a test ISO the editor built, the whole garage, the super cars, the City Bus
+and, on a level moved to another track, the Fire Truck. Single Event and Team Crush picked their
+cars as always. The screen is the game's own, so a car the player has not unlocked shows as a
+question mark with what unlocks it and cannot be picked, and a player with no car of the series
+cannot start the level. Not tried on a console. `scripts/resources/tour_car.py` has the details.
 
 ## A level's own time
 
@@ -136,8 +138,9 @@ header keeps the CRC.
 
 ASSUMPTION A-0007. Seen in a hidden PCSX2 (21/12/2026): a level with 12 seconds to hit something
 ended after 12.0, levels with 6, 40 and 120 seconds after the crash ended when they were over,
-Retry and the replay worked, and a level without its own times kept the 30 and 15. Not tried on a
-console. More time lets more vehicles crash, and the game freezes past 64 of them without
+Retry and the replay worked, and a level without its own times kept the 30 and 15. A test ISO the
+editor built did the same from the disc: 60.0 seconds after the crash in a level with 60 (62.0 in
+Team Crush), 40.0 in a moved level with 40. Not tried on a console. More time lets more vehicles crash, and the game freezes past 64 of them without
 [its patch](high-density-experiments.md#the-patch-for-more-than-64-crashed-vehicles).
 `scripts/resources/crash_timer.py` has the details.
 

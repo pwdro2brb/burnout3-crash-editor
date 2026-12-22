@@ -770,7 +770,7 @@ class StartTab(CameraTools):
                 text += (" ⚠ In the air it stops nobody: a car drives under it, and only a car that comes down on it "
                          "(after another ramp, say) drives on it.")
             return text + (" ⚠ The game's walls keep the cars away from this place." if closed else "")
-        text = ("A car gets it only in a jump: off the tall ramp at 53 mph it rises about 4 units."
+        text = ("A car gets it only in a jump: off the tall ramp it rises 4 to 6 units."
                 if height > rl.LOW_PICKUP else "")
         return text + (" " if text and closed else "") + (
             "This place is outside the roads the game leaves open: a car gets there only by flying." if closed else "")

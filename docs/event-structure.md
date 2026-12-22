@@ -129,8 +129,10 @@ list, so the preview follows moved pickups.
 1.8, 5 and 10 units over the road and one beside a lane showed, and ramps of the four kinds in
 the middle of the road, one of them turned 45°, worked. A ramp 0.3 or 0.6 units over the road
 still took the car up. The car drove under one raised 1, 2 or 4 units, but a car that comes
-down on a raised ramp drives on it. A ramp sunk into the road is a smaller ramp. At 52 mph the
-tall ramp took the car about 4 units up.
+down on a raised ramp drives on it. A ramp sunk into the road is a smaller ramp. The tall
+ramp took the car about 4 units up at 52 mph, and 4.5 to 6 at about 90. On a test ISO the editor
+built, a car went off a tall ramp in the middle of the road at that speed and got a multiplier
+hung 5 units over the road, 35 units past the ramp.
 
 **Which way X goes.** The game's world is right-handed with Y up: seen from above with Z up, X
 grows to the **left**. A map with X to the right, as the editor drew it up to v1.4.0, is a

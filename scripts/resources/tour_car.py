@@ -13,14 +13,15 @@ unlocks it, and cannot be chosen. The patch is the same for every level, and one
 as before.
 
 ASSUMPTION A-0008: with the patch the World Tour opens the garage for such a level. Seen in a hidden PCSX2
-(21/12/2026): the whole garage and one series, the colour, Back, Retry, the results and the replay, and the next level
-with its own car. Not tried on a real console.
+(21/12/2026): the whole garage and five of the seven series, the colour, Back, Retry, the results and the replay, and
+the next level with its own car. Not tried on a real console.
 """
 from __future__ import annotations
 
 import struct
 
 from editor.catalog import decode_identifier, encode_identifier
+from resources.crash_events import read_label
 from resources.program_patch import apply_changes, code_changes, has_changes
 from resources.track_transfer import EXECUTABLE
 
@@ -153,7 +154,6 @@ def car_text(car, names) -> str:
 
 def read_names(globalus: bytes) -> dict:
     """The game's own names of the 67 cars, from GLOBALUS.BIN; {} when its texts are not the USA release's."""
-    from resources.crash_events import read_label
     try:
         names = [read_label(globalus, FIRST_NAME + n) for n in range(len(CARS))]
         capitals = [read_label(globalus, FIRST_UPPERCASE_NAME + n) for n in range(len(CARS))]
