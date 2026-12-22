@@ -129,7 +129,7 @@ The editor and the level patches say so. The table at `0x4CD4D0` tells what unlo
 | --- | --- |
 | Compact | three from the start: a new profile has these and no other car |
 | Muscle, coupe, sports, super | three at once, when the first race of the series opens on the World Tour: the super cars with the first race in the Far East |
-| Heavyweight | one when all the crashes of the profile add up to $1,000,000 |
+| Heavyweight | one at $1,000,000 in Crash mode, all levels added up; the Fire Truck with every crash headline |
 | Special | one for each long task, such as gold in every race |
 
 ## A level's own time
