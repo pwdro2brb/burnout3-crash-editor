@@ -1,4 +1,5 @@
 """Exercise the native-event Tk controls with hidden windows and generated inputs."""
+from dataclasses import replace
 import math
 from pathlib import Path
 import sys
@@ -400,9 +401,171 @@ class StartTabTests(NativeEventGuiTests):
         self.assertEqual(tab.kind.get(), "Multiplier x2")
         tab.kind.set("Multiplier x4")
         tab.mode_vars[2].set(False)
-        tab.apply_pickup()
+        tab.apply_item()
         self.assertEqual((tab.grid.pickups[1].kind, tab.grid.pickups[1].modes), (6, 5))
         self.assertIn("Multiplier x4", self.window.status.get())
+
+    def test_pickups_and_ramps_get_a_height_over_the_road(self):
+        tab, status = self.tab, self.window.status
+        self.pick("pickup:1")
+        self.assertEqual((tab.item_name.get(), tab.height.get()), ("Pickup", "3.8"))   # (the only road is at height 0)
+        self.assertIn("only in a jump", tab.item_note.cget("text"))
+        for text in ("high", "", "61", "-3.5", "nan"):
+            tab.height.delete(0, "end")
+            tab.height.insert(0, text)
+            tab.apply_item()
+            self.assertIn("a number from -3 to 60", status.get())
+        before = tab.grid.pickups[1]
+        tab.height.delete(0, "end")
+        tab.height.insert(0, "2,5")
+        tab.apply_item()
+        self.assertEqual(tab.grid.pickups[1], replace(before, position=(before.position[0], 2.5, before.position[2])))
+        self.assertIn("is now Multiplier x2, 2.5 units over the road", status.get())
+        self.assertEqual(tab.item_note.cget("text"), "")
+        # The height goes along to another place, unless it says nothing there.
+        tab.place_at((10.0, 4.0, 6.0), (20.0, 0.0, 12.0))
+        self.assertAlmostEqual(tab.grid.pickups[1].position[1], 6.5)
+        self.assertIn("moved to 10, 4, 6, 2.5 units over the road", status.get())
+        tab.grid = replace(tab.grid, pickups=(replace(before, position=(10.0, 400.0, 6.0)),))
+        tab.selected = ("pickup", 0)
+        tab.place_at((10.0, 0.0, 6.0), (20.0, 0.0, 12.0))
+        self.assertAlmostEqual(tab.grid.pickups[0].position[1], self.sg.PICKUP_HEIGHT)
+        # A car has none of these.
+        self.pick("start")
+        self.assertEqual(tab.height.get(), "")
+        tab.apply_item()
+        self.assertEqual(status.get(), "Select a pickup or a ramp first.")
+
+    def test_a_ramp_has_a_kind_an_angle_and_a_height(self):
+        tab, status = self.tab, self.window.status
+        self.assertEqual(tab.tree.item("ramp:0", "values")[0], "Ramp · low")
+        self.pick("pickup:0")
+        self.assertTrue(all(button.instate(["disabled"]) for button in tab.turn_buttons))
+        tab.turn(15)
+        self.assertEqual(status.get(), "Select a ramp to turn it.")
+        self.pick("ramp:0")
+        self.assertEqual((tab.item_name.get(), tab.kind.get(), tab.height.get()), ("Ramp", "Low", "2.0"))
+        self.assertEqual(tuple(tab.kind.cget("values")), self.sg.RAMP_KINDS)
+        self.assertTrue(all(box.instate(["disabled"]) for box in tab.mode_boxes))
+        self.assertIn("8 units long and 6 wide; it rises 1.2.", tab.item_note.cget("text"))
+        self.assertIn("a car drives under it", tab.item_note.cget("text"))
+        tab.kind.set("High right side")
+        tab.height.delete(0, "end")
+        tab.height.insert(0, "0")
+        tab.apply_item()
+        ramp = tab.grid.ramps[0]
+        self.assertEqual((ramp.variant, ramp.position[1]), (2, 0.0))
+        self.assertIn("Ramp 1 is now high right side, 0.0 units over the road", status.get())
+        self.assertIn("it rises 1 on its left side and 3.2 on its right.", tab.item_note.cget("text"))
+        self.assertNotIn("drives under", tab.item_note.cget("text"))
+        self.assertTrue(all(button.instate(["!disabled"]) for button in tab.turn_buttons))
+        tab.turn_buttons[1].invoke()
+        self.assertEqual(tab.grid.ramps[0], self.sg.turn_ramp(ramp, 15))
+        self.assertIn("turned 15° to the right", status.get())
+        tab.turn_buttons[0].invoke()
+        self.assertAlmostEqual(tab.grid.ramps[0].at[0], ramp.at[0])
+        with patch.object(tab, "walls", return_value=Mock(open_at=Mock(return_value=False))):
+            tab.refresh()
+            self.assertIn("walls keep the cars away", tab.item_note.cget("text"))
+            self.pick("pickup:1")
+            self.assertIn("gets there only by flying", tab.item_note.cget("text"))
+        self.pick("pickup:1")
+        self.assertEqual(tuple(tab.kind.cget("values")), self.sg.KINDS)
+        self.assertTrue(all(box.instate(["!disabled"]) for box in tab.mode_boxes))
+
+    def test_pickups_and_ramps_go_anywhere_when_asked(self):
+        tab, status = self.tab, self.window.status
+        project, _ = tab._frame()
+        away = project((60.0, 0.0, 60.0))                      # 40 units past the end of the only road
+        self.pick("ramp:0")
+        tab.toggle_placing()
+        self.assertIn("Click a road", tab.hint.get())
+        tab.press(Mock(x=away[0], y=away[1]))
+        self.assertIn("or tick", status.get())
+        self.assertTrue(tab.placing)
+        tab.anywhere.set(True)
+        tab.show_hint()
+        self.assertIn("Click the map", tab.hint.get())
+        before = tab.grid.ramps[0]
+        tab.press(Mock(x=away[0], y=away[1]))
+        self.assertFalse(tab.placing)
+        ramp = tab.grid.ramps[0]
+        self.assertEqual([round(v) for v in ramp.position], [60, 2, 60])       # as high over the road as before
+        self.assertEqual([round(v, 6) for v in ramp.at], [round(v, 6) for v in before.at])
+        self.assertIn("2.0 units over the road", status.get())
+        # The same on a road: the ramp keeps its angle there; without it, it faces along the road.
+        tab.place_at((10.0, 0.0, 6.0), (20.0, 0.0, 12.0))
+        self.assertAlmostEqual(tab.grid.ramps[0].at[0], before.at[0])
+        tab.anywhere.set(False)
+        tab.place_at((10.0, 0.0, 6.0), (20.0, 0.0, 12.0))
+        self.assertAlmostEqual(tab.grid.ramps[0].at[0] / tab.grid.ramps[0].at[2], 20.0 / 12.0)
+        # The cars stay on the roads.
+        tab.anywhere.set(True)
+        self.pick("start")
+        tab.toggle_placing()
+        self.assertIn("Click a road", tab.hint.get())
+        start = tab.grid.position
+        tab.press(Mock(x=away[0], y=away[1]))
+        self.assertEqual((status.get(), tab.grid.position), ("Click closer to a road.", start))
+        # Without roads there is still a place, at the height of the start, but no height over a road to set.
+        self.window.roads = {"paths": []}
+        self.assertEqual(tab.free_point(*project((20.0, 0.0, 30.0)))[0][1], start[1])
+        self.pick("pickup:0")
+        self.assertEqual(tab.height.get(), "")
+        tab.height.insert(0, "3")
+        tab.apply_item()
+        self.assertIn("a height over them says nothing", status.get())
+        tab.height.delete(0, "end")
+        tab.apply_item()
+        self.assertIn("Pickup 1 is now", status.get())
+
+    def test_new_items_start_at_the_height_of_the_road_and_copy_the_selected_one(self):
+        tab = self.tab
+        self.pick("start")
+        tab.add_pickup()                                       # (the start is 2 units over the only road)
+        self.assertAlmostEqual(tab.grid.pickups[-1].position[1], self.sg.PICKUP_HEIGHT)
+        tab.toggle_placing()
+        self.pick("start")
+        tab.anywhere.set(True)
+        tab.add_ramp()
+        self.assertIn("Click the map to place it", self.window.status.get())
+        ramp = tab.grid.ramps[-1]
+        self.assertEqual((ramp.position[1], ramp.variant), (0.0, 0))
+        self.assertAlmostEqual(ramp.at[0], 1.0)                # the way the car starts, not the road's
+        tab.toggle_placing()
+        tab.kind.set("Tall")
+        tab.apply_item()
+        tab.add_ramp()
+        self.assertEqual(len(tab.grid.ramps), 3)
+        self.assertEqual(tab.grid.ramps[2], tab.grid.ramps[1])
+        self.assertEqual(tab.selected, ("ramp", 2))
+
+    def test_the_open_page_of_tools_leaves_the_rest_to_the_list(self):
+        tab = self.tab
+        heights = []
+        for page in (tab.item_page, tab.move_page, tab.camera_page, tab.item_page):
+            tab.tools.select(page)
+            self.root.update()
+            heights.append(int(tab.tools.cget("height")))
+            self.assertEqual(heights[-1], page.winfo_reqheight())
+        self.assertEqual(heights[0], heights[-1])
+        self.assertGreater(len(set(heights)), 1)               # (each page has its own height)
+        self.pick("ramp:0")                                    # its note takes room under the buttons
+        self.root.update()
+        self.assertGreater(int(tab.tools.cget("height")), heights[0])
+
+    def test_the_map_shows_how_big_a_ramp_is_from_close(self):
+        tab = self.tab
+        tab.draw()
+        self.assertEqual(len(tab.canvas.find_withtag("ramp:0")), 1)           # the whole level: only its triangle
+        x, _y, z = tab.grid.ramps[0].position
+        tab.view = (x, z, 60.0)
+        tab.draw()
+        outline, _triangle = tab.canvas.find_withtag("ramp:0")
+        xs, ys = tab.canvas.coords(outline)[::2], tab.canvas.coords(outline)[1::2]
+        scale = tab._frame()[1]
+        self.assertAlmostEqual(max(ys) - min(ys), 8.0 * scale)                # (it faces up the map)
+        self.assertAlmostEqual(max(xs) - min(xs), 6.0 * scale)
 
     def test_placing_on_the_map_follows_the_road(self):
         tab = self.tab
@@ -816,7 +979,6 @@ class StartTabTests(NativeEventGuiTests):
         return cam
 
     def test_the_map_is_no_mirror_image_of_the_road(self):
-        from dataclasses import replace
         tab = self.tab
         project, scale = tab._frame()
         cx, cz, _span = tab.view
@@ -974,7 +1136,6 @@ class StartTabTests(NativeEventGuiTests):
         self.assertIsNone(tab.cleared)
 
     def test_a_cleared_level_is_still_moved_from_its_own_place(self):
-        from dataclasses import replace
         tab = self.tab
         near = {"centre": (110.0, 3.8, 30.0), "paths": [0], "used_by": [], "nearest": 0.0, "label": "J0"}
         at_start = {"centre": (12.0, 2.0, 30.0), "paths": [1], "used_by": [], "nearest": 0.0, "label": "J1"}
@@ -1368,7 +1529,6 @@ class NativeWaveTabTests(NativeEventGuiTests):
         self.assertEqual([v.distance for v in lane.vehicles], [lane.entry + 50.0])
 
     def test_a_clicked_spot_keeps_the_entry_of_a_new_lane_behind_its_car(self):
-        from dataclasses import replace
         from resources.traffic_waves import TrafficSource
         window = self.window
         window.schedule = replace(self.base, sources=(*self.base.sources, TrafficSource((5,), (0,))))
@@ -1383,7 +1543,6 @@ class NativeWaveTabTests(NativeEventGuiTests):
             self.assertEqual((lane.entry, lane.vehicles[0].distance), (entry, at))
 
     def test_a_new_lane_takes_a_source_that_makes_the_road_drive(self):
-        from dataclasses import replace
         from resources.traffic_waves import LaneSpeed, TrafficSource
         window = self.window
         first = self.base.waves[0]
@@ -1401,7 +1560,6 @@ class NativeWaveTabTests(NativeEventGuiTests):
             self.assertEqual("its cars stand still" in commit.call_args.args[2], stands)
 
     def test_space_meter_shows_the_room_left_and_explains_a_full_level(self):
-        from dataclasses import replace
         window = self.window
         window.show_waves()
         room = window.space_status()
@@ -1419,7 +1577,6 @@ class NativeWaveTabTests(NativeEventGuiTests):
         self.assertEqual(window.schedule, self.base)
 
     def test_too_many_vehicles_are_warned_about_until_the_patch_for_them_is_on(self):
-        from dataclasses import replace
         window = self.window
         lane = self.base.waves[0].lanes[0]                    # its last vehicle is a truck with a trailer
         crowd = replace(lane, vehicles=lane.vehicles + tuple(
@@ -1699,7 +1856,6 @@ class NativeModelEditTests(unittest.TestCase):
         self.assertFalse(window.models.exists("h/0"))
 
     def test_a_level_moved_to_another_track_can_take_the_tram(self):
-        from dataclasses import replace
         window = self.window
         window.event = replace(window.event, track="EU_P2_V1")
         self.assertTrue(window.add_model("TSPCCAR3"))

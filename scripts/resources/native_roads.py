@@ -152,6 +152,45 @@ def project(path: dict, point):
     return best
 
 
+def road_near(paths, x: float, z: float, prefer, reach: float = 10.0, level: float = 2.5):
+    """(gap, point, direction) of the road under the map's (x, z): how far the nearest road is, and the point (x, y, z)
+    and the direction (with its rise) of the road there. None without roads.
+
+    Where roads pass over one another (within ``reach`` units of the nearest one), ``prefer`` chooses: the road
+    whose height gives the smallest ``prefer(height)``, and of those at its level the nearest."""
+    hits = []
+    for path in paths:
+        hit = nearest_on_line([(p[0], p[2]) for p in path["center"]], x, z)
+        if hit is not None:
+            hits.append((hit[0], path, hit))
+    if not hits:
+        return None
+    nearest, found = min(hit[0] for hit in hits), []
+    for gap, path, (_gap, index, share) in hits:
+        if gap > nearest + reach:
+            continue
+        exact = project(path, (x, 0.0, z))       # (the drawn line skips points of long roads)
+        if exact is not None:
+            point = point_at_distance(path, exact[0])
+            a, b = (point_at_distance(path, exact[0] + step) for step in (-2.0, 2.0))
+            gap = exact[1]
+        else:
+            a, b = path["center"][index], path["center"][index + 1]
+            point = [p + (q - p) * share for p, q in zip(a, b)]
+        found.append((gap, tuple(point), tuple(q - p for p, q in zip(a, b))))
+    best = min(found, key=lambda road: prefer(road[1][1]))[1][1]
+    _gap, point, direction = min(road for road in found if abs(road[1][1] - best) <= level)
+    return nearest, point, direction
+
+
+def height_over_road(paths, position, above: float = 1.0):
+    """How high ``position`` is over the road below it, or None without roads. Where roads pass over one another
+    the road is the highest that is not more than ``above`` units over it."""
+    found = road_near(paths, position[0], position[2],
+                      lambda height: (height > position[1] + above, abs(height - position[1])))
+    return None if found is None else position[1] - found[1][1]
+
+
 def direction_at(path: dict, distance: float):
     """The unit direction ((dx, dz)) a path runs at ``distance`` along it."""
     a = point_at_distance(path, distance - 2.0)

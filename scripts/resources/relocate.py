@@ -4,9 +4,12 @@ spot of a road (road_spot), since long roads such as highways have few junctions
 
 The level keeps its design: the car starts as far before the new junction as it
 started before the old one, the pickups and ramps keep their places around the
-junction (turned with the approach road), and every traffic lane is moved onto the
-road that takes its place at the new junction, with the same distances to the
-junction, entry points, release times and lane speeds.
+junction (turned with the approach road) and their heights over the road, the ramps
+also their places beside a lane and the angles they stand at to it, and every traffic
+lane is moved onto the road that takes its place at the new junction, with the same
+distances to the junction, entry points, release times and lane speeds. A pickup that hung
+where no jump from a ramp takes a car (over a drop of the old place) goes to the usual height,
+and one that would land far from every road, in a building or under the ground, to the nearest road.
 
 The place a move takes to the chosen junction is the level's own (own_place): the junction or the
 spot of a road, ahead of the car, where its traffic and pickups meet. In 56 of the 100 original
@@ -65,7 +68,7 @@ from resources import second_start
 from resources import start_grid as sg
 from resources import stream_sections as ss
 from resources import track_walls as tw
-from resources.native_roads import direction_at, path_geometry, point_at_distance, project
+from resources.native_roads import direction_at, height_over_road, path_geometry, point_at_distance, project
 
 AGAINST = ("the race route runs the other way (the game's red barrier would block the car), or the map would "
            "not load in time (the drive runs against the track's streaming sections, skips some or ends too near "
@@ -80,6 +83,10 @@ DRIVE_STEP = 3.0        # units between the points of the drive checked against 
 
 MATCH_DISTANCE = 30.0   # a lane must land within this many units of a road at the new junction
 MATCH_COS = 0.7         # and run within ~45 degrees of that road's direction
+LOW_PICKUP = 3.5        # a car on the road gets a pickup this high; a higher one needs a jump
+JUMP_REACH = 10.0       # no jump from a ramp takes a car higher (from the tall one at 53 mph: 4 units, measured)
+BESIDE_LANE = 15.0      # a ramp keeps its place up to this far beside a lane (the original ramps: 13.2 at most)
+ON_ROAD_HEIGHT = 0.25   # a ramp this near the lane's height stands on the road (roads slope across, too)
 RAIL_STEP = 5.0         # units between the points of a camera rail
 RAIL_BEHIND = 40.0      # a camera rail starts this far behind the car's start
 RAIL_AHEAD = 150.0      # and ends this far past the junction
@@ -511,6 +518,45 @@ def camera_rail(roads, path, start, cross, junction, direction, behind=RAIL_BEHI
     return tuple(points), along_rail[marks[0]], along_rail[marks[1]], _clearances(roads, points)
 
 
+def _beside(roads, point, facing):
+    """(point (x, y, z), direction (x, z), rise a unit) of the lane beside a ramp at ``point`` that faces along
+    ``facing`` ((x, z)): the nearest one of the street that runs its way, else the nearest one, turned to run its
+    way. None without roads."""
+    own, other = nearest_road(roads, point, facing), nearest_road(roads, point)
+    if other is None:
+        return None
+    hit = own if own is not None and own[2] <= other[2] + LANES_APART else other
+    lane, along = point_at_distance(hit[0], hit[1]), direction_at(hit[0], hit[1])
+    behind, ahead = (point_at_distance(hit[0], hit[1] + step) for step in (-2.0, 2.0))
+    rise = (ahead[1] - behind[1]) / (math.hypot(ahead[0] - behind[0], ahead[2] - behind[2]) or 1.0)
+    if along[0] * facing[0] + along[1] * facing[1] < 0:
+        along, rise = (-along[0], -along[1]), -rise
+    return lane, along, rise
+
+
+def _moved_ramp(ramp, roads, new_roads, mover, walls):
+    """``ramp`` at the new place: as far beside its lane, as high over the road and at the same angle to it as at the
+    old one, or on the lane where the game's walls (track_walls) leave no room beside it. None without a road there."""
+    facing = (ramp.at[0], ramp.at[2])
+    here, there = _beside(roads, ramp.position, facing), _beside(new_roads, mover.point(ramp.position),
+                                                                 mover.direction(facing))
+    if there is None:
+        return None
+    lane, along, rise = there
+    side, angle, height = 0.0, 0.0, 0.0
+    if here is not None:
+        point, way, _rise = here
+        side = (ramp.position[0] - point[0]) * way[1] - (ramp.position[2] - point[2]) * way[0]
+        angle = math.atan2(facing[1], facing[0]) - math.atan2(way[1], way[0])
+        height = height_over_road(roads["paths"], ramp.position, above=-sg.LOWEST)
+        if height is None or abs(height) < ON_ROAD_HEIGHT or not sg.LOWEST <= height <= JUMP_REACH:
+            height = 0.0
+    spot = (lane[0] + along[1] * side, lane[1], lane[2] - along[0] * side)
+    if abs(side) > BESIDE_LANE or walls is not None and not walls.open_at(spot):
+        spot = lane
+    return sg.place_ramp(ramp, spot, (along[0], rise, along[1]), heading=_rotate(along, angle), height=height)
+
+
 def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, sections=None, *,
              new_roads=None, new_schedule=None, fits=None, walls=None, two_players=True) -> Plan:
     """Plan of the level moved from ``old_junction`` to ``new_junction`` (junctions from find_junctions).
@@ -586,31 +632,37 @@ def relocate(schedule, grid, roads, old_junction, new_junction, approach=None, s
         notes.append("Warning: without the track's STREAMED.DAT the start keeps its old streaming section, "
                      "so the game would not load the map at the new place.")
 
-    def snapped(p, lift):
-        target = mover.point(p)
+    pickups, lowered, brought = [], 0, 0
+    for pickup in grid.pickups:
+        target = mover.point(pickup.position)
         hit = nearest_road(target_roads, target)
-        if hit is None or hit[2] > MATCH_DISTANCE:
-            return target
-        road = point_at_distance(hit[0], hit[1])
-        return (target[0], road[1] + lift, target[2])
-
-    pickups = tuple(replace(p, position=snapped(p.position, sg.PICKUP_HEIGHT)) for p in grid.pickups)
+        height = height_over_road(roads["paths"], pickup.position)
+        if hit is None or height is None:
+            pickups.append(replace(pickup, position=target))
+            continue
+        if not sg.LOWEST <= height <= (JUMP_REACH if grid.ramps else LOW_PICKUP):
+            height, lowered = sg.PICKUP_HEIGHT, lowered + 1
+        point = point_at_distance(hit[0], hit[1])
+        if hit[2] > MATCH_DISTANCE:
+            brought += 1
+        else:
+            point = (target[0], point[1], target[2])
+        pickups.append(sg.place_pickup(pickup, point, height))
+    if lowered:
+        notes.append(f"{lowered} pickup{'s' if lowered > 1 else ''} hung where no jump from a ramp takes a car: "
+                     f"now {'they float' if lowered > 1 else 'it floats'} {sg.PICKUP_HEIGHT} units over the road, "
+                     "like most.")
+    if brought:
+        notes.append(f"{brought} pickup{'s' if brought > 1 else ''} would be far from every road there and "
+                     f"{'go' if brought > 1 else 'goes'} to the nearest one.")
     ramps = []
     for ramp in grid.ramps:
-        target = mover.point(ramp.position)
-        facing = mover.direction((ramp.at[0], ramp.at[2]))
-        hit = nearest_road(target_roads, target, facing) or nearest_road(target_roads, target)
-        if hit is None:
+        moved_ramp = _moved_ramp(ramp, roads, target_roads, mover, walls)
+        if moved_ramp is None:
             notes.append("A ramp had no road nearby and was left out.")
-            continue
-        point = point_at_distance(hit[0], hit[1])
-        along = direction_at(hit[0], hit[1])
-        if along[0] * facing[0] + along[1] * facing[1] < 0:
-            along = (-along[0], -along[1])
-        ahead = point_at_distance(hit[0], hit[1] + 3.0)
-        rise = (ahead[1] - point[1]) / 3.0 if ahead else 0.0
-        ramps.append(sg.place_ramp(ramp, point, (along[0], rise, along[1])))
-    new_grid = replace(new_grid, pickups=pickups, ramps=tuple(ramps))
+        else:
+            ramps.append(moved_ramp)
+    new_grid = replace(new_grid, pickups=tuple(pickups), ramps=tuple(ramps))
 
     # Every road the waves use gets the road playing the same part at the new junction: the
     # same angle to the car's approach and the same side, so a queue waiting on the right of

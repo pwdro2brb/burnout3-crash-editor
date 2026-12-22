@@ -13,7 +13,7 @@ from editor import theme
 from editor.catalog import encode_identifier
 from resources import camera_paths as cam
 from resources import start_grid as sg
-from resources.native_roads import nearest_on_line
+from resources.native_roads import road_near
 
 # How the two cameras of a level go, and the labels of the Cameras list.
 ROAD, OWN, DRAWN = "road", "own", "drawn"
@@ -266,36 +266,30 @@ class CameraTools:
             self._map_idle()
 
     def ground(self, point):
-        """The height of the road nearest ``point`` as the map shows it (x, z). Where roads pass over one
-        another: the one whose height is nearest that of the start or the crash area, whichever is closer."""
-        return self._road_under(point)[1]
+        """The height of the road nearest ``point`` as the map shows it (``_road_near``)."""
+        return self._road_near(point)[1][1]
 
-    def _road_under(self, point):
-        """(how far ``point`` is from the nearest road as the map shows it, the height of that road: ``ground``);
-        0.0 and the height of the start or the crash area without roads."""
+    def _paths(self):
+        """The roads of the track the level is on."""
+        return (getattr(self.window, "roads", None) or {}).get("paths", [])
+
+    def _road_near(self, point):
+        """native_roads.road_near of ``point`` as the map shows it (x, z). Where roads pass over one another:
+        the one whose height is nearest that of the start or the crash area, whichever is closer. Without
+        roads, that height at ``point`` itself."""
         x, z = point[0], point[2]
         near = min((self.grid.position, crash_centre(self.grid, self.moved, self.initial)),
                    key=lambda p: math.hypot(p[0] - x, p[2] - z))[1]
-        hits = []
-        for path in (getattr(self.window, "roads", None) or {}).get("paths", []):
-            hit = nearest_on_line([(p[0], p[2]) for p in path["center"]], x, z)
-            if hit is not None:
-                gap, index, share = hit
-                a, b = path["center"][index][1], path["center"][index + 1][1]
-                hits.append((gap, a + (b - a) * share))
-        if not hits:
-            return 0.0, near
-        nearest = min(hits)[0]
-        return nearest, min((height for gap, height in hits if gap <= nearest + 10.0),
-                            key=lambda height: abs(height - near))
+        return (road_near(self._paths(), x, z, lambda height: abs(height - near))
+                or (0.0, (x, near, z), self.grid.at))
 
     def _out_of_sight(self, which):
         """What to say of the points of a drawn path that are too far from the roads or too high over them, or
         None: the game's map is made to be seen from its roads."""
         bad = []
         for number, point in enumerate(self.camera_points(which), start=1):
-            gap, road = self._road_under(point.position)
-            if gap > cam.FAR_FROM_ROAD or point.position[1] - road > cam.TOO_HIGH:
+            gap, road, _direction = self._road_near(point.position)
+            if gap > cam.FAR_FROM_ROAD or point.position[1] - road[1] > cam.TOO_HIGH:
                 bad.append(str(number))
         if not bad:
             return None
