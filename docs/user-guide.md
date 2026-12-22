@@ -17,7 +17,7 @@ Both have a **Help** button that opens this page. You need your own ISO of
 - [The start window](#the-start-window)
 - [Editing levels on the disc](#editing-levels-on-the-disc):
   [traffic waves](#traffic-waves), [a lane](#a-lane), [a vehicle](#a-vehicle),
-  [models and goals](#models-and-goals), [start and pickups](#start-and-pickups),
+  [models](#models), [goals, car and time](#goals-car-and-time), [start and pickups](#start-and-pickups),
   [moving the whole level](#move-the-whole-level), [cameras](#cameras),
   [building the ISO](#build-the-iso), [sharing](#share-your-levels), [limits](#limits)
 - [Live editing in PCSX2](#live-editing-in-pcsx2):
@@ -50,8 +50,8 @@ This is the first window the editor opens. From here you can do two things:
   to search by number, name, track or key.
 - **Find session event** selects the event the live editor is connected to.
 
-Each level has four tabs: **Traffic waves**, **Models and goals**, **Start and pickups**
-and **Track paths** (a drawing of the track's roads).
+Each level has five tabs: **Traffic waves**, **Models**, **Goals, car and time**, **Start and
+pickups** and **Track paths** (a drawing of the track's roads).
 
 ### Traffic waves
 
@@ -107,7 +107,7 @@ Click a lane in the list to see this panel, still in the Traffic waves tab.
 Click a vehicle in the list to change that one vehicle.
 
 - **Model** (yellow circle) changes its model. A model marked *not loaded yet* is added to
-  the level when you apply (see [Models and goals](#models-and-goals)).
+  the level when you apply (see [Models](#models)).
 - **Trailer** (red circle) is only for truck cabs: choose what the truck pulls.
 - **Colour** (orange circle) changes the colour. A few vehicles, such as the buses, have
   one colour only; most have several.
@@ -119,11 +119,13 @@ Click a vehicle in the list to change that one vehicle.
   count as one vehicle here, and so does a tram. **▲ Front** and **▼ Back** move it one
   place in the lane's queue.
 
-### Models and goals
+<a id="models-and-goals"></a>
 
-![The Models and goals tab](images/guide/models-and-goals.png)
+### Models
 
-Click the **Models and goals** tab (black circle).
+![The Models tab](images/guide/models.png)
+
+Click the **Models** tab (black circle).
 
 - The list (grey circle) shows every traffic model the level loads.
 - **Replace selected with** (red circle) swaps the selected model for another one of the
@@ -131,6 +133,13 @@ Click the **Models and goals** tab (black circle).
   at most, and the blue line says how many slots are used. To add a model, choose it next
   to **Add a model to the event** and click **+ Add model**. **Remove added model**
   removes one you added.
+
+### Goals, car and time
+
+![The Goals, car and time tab](images/guide/goals-car-and-time.png)
+
+Click the **Goals, car and time** tab (black circle): it holds the rules of the level.
+
 - **Goals and Crashbreaker** (blue circle): **Gold**, **Silver** and **Bronze** are the
   money needed for each medal, at most $999,999 each. The game writes each goal into a
   short text, so a bigger number runs into the next medal on screen, and the editor
@@ -145,6 +154,28 @@ Click the **Models and goals** tab (black circle).
 
 ![The goals with the experimental mode on](images/guide/big-goals.png)
 
+- **World Tour car** (green circle). In Single Event and with two players, the player picks
+  the car. On the World Tour each level gives a car that was chosen for it, and here you
+  choose the one for your version of the level:
+  - **One of the 67 cars**, which the list groups by series. The player does not need to have
+    unlocked it.
+  - **Let the player pick any car** opens the garage before the level, and **Let the player
+    pick one of the … cars** opens it with that series only. These are experimental: the
+    export also changes the game's program. A car the player has not unlocked yet shows as a
+    question mark and cannot be picked, so a player with no car of that series cannot start
+    the level.
+- **Time** (orange circle). The game gives every level 30 seconds to hit something and 15
+  more after the crash, when the score is counted. Type other times, from 5 to 300 seconds:
+  - **Seconds to hit something**: when they end with no crash, the event is over.
+  - **Seconds after the crash**: give it more to watch the vehicles pile up. A second player
+    adds 2 seconds to it, as in the game.
+
+  This is experimental too, because the export also changes the game's program. The countdown
+  shows only in the last 5 seconds. More time lets more vehicles crash, and the game freezes
+  past 64 of them unless you turn on
+  [more than 64 crashed vehicles](#more-than-64-crashed-vehicles). **The game's times** goes
+  back to 30 and 15.
+
 ### Start and pickups
 
 ![The Start and pickups tab](images/guide/start-and-pickups.png)
@@ -158,6 +189,7 @@ Click the **Start and pickups** tab (black circle).
 - The buttons under the list (red circle) work on the item you selected in it:
   - **Place on map** moves the car, pickup or ramp: click the button, then a road on the
     map (green circle). The second player's car goes along with the first one, beside it.
+    Pickups and ramps can also go beside a road or in the middle of it: see below.
   - **Flip** turns it around (180°).
   - **Remove** removes the pickup or ramp.
   - **Undo all** brings back the level's original start, pickups, ramps and cameras, and
@@ -168,14 +200,27 @@ Click the **Start and pickups** tab (black circle).
   new place (see [Move the whole level](#move-the-whole-level)).
 - The purple circle holds three pages: **Pickups and ramps**, **Move level** and
   **Cameras**. The first one has:
-  - **Pickup**, the type of the selected pickup (boost, cash, multipliers…): choose another
-    type to change it. **normal**, **A** and **B** are the modes it appears in: tick all
-    three to have it in every mode. **Apply** saves the changes.
-  - **+ Pickup** and **+ Ramp** add one: click the button, then a road on the map.
+  - **Pickup** or **Ramp**, the type of the selected item: boost, cash, multipliers… for a
+    pickup; low, tall or higher on one side for a ramp. Choose another type to change it.
+    **normal**, **A** and **B** are the modes a pickup appears in: tick all three to have it
+    in every mode. **Apply** saves the changes.
+  - **Height over road** raises or lowers the item, in the game's units; click **Apply**. Most
+    pickups are 1.8 over the road: a car catches a higher one only in a jump. A ramp more than
+    about half a unit over the road lets the cars drive under it, and one a little below the
+    road is a smaller ramp. The height counts from the nearest road, and the ground beside a
+    road can be higher or lower than it: check those items in the game.
+  - **↶ 15°** and **15° ↷** turn the selected ramp.
+  - **Place them anywhere, not only on a lane**: tick it, and **Place on map**, **+ Pickup**
+    and **+ Ramp** leave the item exactly where you click, such as the middle of the road; a
+    ramp then keeps its angle. Without it, the item goes to the closest lane.
+  - **+ Pickup** and **+ Ramp** add one: click the button, then the map.
   - **Remove all vehicles, pickups…** empties the level so that you can build it from zero:
     tick what goes (the vehicles, the pickups, the ramps). The waves stay, without lanes.
   - **Copy all from** and **Copy** take the start, the pickups and the ramps of another
     level of the same track (the traffic does not change).
+
+  Zoom in to see the real size of a ramp on the map. Only the players' cars use the ramps:
+  the traffic drives through them.
 
 #### Move the whole level
 
@@ -273,8 +318,8 @@ kilobytes) with only your edits: share that, not the ISO. **Level patches…** �
 ### Limits
 
 Every level has limits on what it can hold, and each tab shows how close you are: the
-traffic space under the waves list, the 12 model slots in Models and goals, and the
-pickups (20 per mode) and ramps (5) in Start and pickups.
+traffic space under the waves list, the 12 model slots in Models, and the pickups (20 per
+mode) and ramps (5) in Start and pickups.
 
 The game has a limit of its own in the crash: it has room for 64 crashed vehicles, and a
 truck with its trailer takes the room of two. When one more crashes, the game freezes. The

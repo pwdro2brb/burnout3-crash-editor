@@ -23,6 +23,7 @@ class AssemblerTests(unittest.TestCase):
                 ("j 0x1B41D0", 0x0806D074), ("addiu sp, sp, -0x60", 0x27BDFFA0), ("move a2, zero", 0x0000302D),
                 ("li a0, 0x2430", 0x24042430), ("lui a0, 0x56", 0x3C040056), ("ori t0, t1, 0xFFFF", 0x3528FFFF),
                 ("addu t2, s1, s2", 0x02325021), ("sll t1, a2, 2", 0x00064880), ("dsllv t1, t1, t0", 0x01094814),
+                ("dsll32 v1, v1, 0", 0x0003183C),
                 ("lw t0, 4(s4)", 0x8E880004), ("lbu t1, 0(t0)", 0x91090000), ("sw zero, 0xC(s3)", 0xAE60000C),
                 ("ld ra, 0x50(sp)", 0xDFBF0050), ("sd ra, 0x50(sp)", 0xFFBF0050), ("sq s0, 0(sp)", 0x7FB00000),
                 ("lq s0, 0(sp)", 0x7BB00000), ("lwc1 f1, -4(gp)", 0xC781FFFC), ("mul.s f0, f0, f2", 0x46020002),

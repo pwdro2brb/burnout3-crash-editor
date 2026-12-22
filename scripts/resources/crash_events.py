@@ -84,28 +84,29 @@ def _read_progression(data: bytes) -> dict[bytes, int]:
     return result
 
 
-def _read_titles(data: bytes) -> tuple[str, ...]:
+def read_label(data: bytes, index: int) -> str:
+    """Text number ``index`` of GLOBALUS.BIN."""
     count, table = _words(data, 8, 2)
     if table != 0x10 or count <= FIRST_TITLE + CRASH_COUNT:
         raise ValueError("Incomplete title table in GLOBALUS.BIN.")
     _check_range(data, table, count * 4)
+    start, end = _words(data, table + index * 4, 2)
+    _check_range(data, start, end - start)
+    if start < table + count * 4 or start % 2 or end % 2 or end - start < 4:
+        raise ValueError("Invalid title limits in GLOBALUS.BIN.")
+    if data[end - 2:end] != b"\0\0":
+        raise ValueError("Title without terminator in GLOBALUS.BIN.")
+    value = data[start:end - 2].decode("utf-16le")
+    if "\0" in value:
+        raise ValueError("Title with an unexpected terminator in GLOBALUS.BIN.")
+    return value
 
-    def label(index: int) -> str:
-        start, end = _words(data, table + index * 4, 2)
-        _check_range(data, start, end - start)
-        if start < table + count * 4 or start % 2 or end % 2 or end - start < 4:
-            raise ValueError("Invalid title limits in GLOBALUS.BIN.")
-        if data[end - 2:end] != b"\0\0":
-            raise ValueError("Title without terminator in GLOBALUS.BIN.")
-        value = data[start:end - 2].decode("utf-16le")
-        if "\0" in value:
-            raise ValueError("Title with an unexpected terminator in GLOBALUS.BIN.")
-        return value
 
+def _read_titles(data: bytes) -> tuple[str, ...]:
     titles = []
     for ordinal in range(CRASH_COUNT):
-        title = label(FIRST_TITLE + ordinal)
-        if title.upper() != label(FIRST_UPPERCASE_TITLE + ordinal):
+        title = read_label(data, FIRST_TITLE + ordinal)
+        if title.upper() != read_label(data, FIRST_UPPERCASE_TITLE + ordinal):
             raise ValueError("The two series of Crash titles disagree.")
         titles.append(title)
     return tuple(titles)

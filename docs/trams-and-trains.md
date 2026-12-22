@@ -8,7 +8,7 @@ not work as traffic on a road. This page gives the evidence.
 
 ## What the editor does
 
-- **Models and goals → Add a model to the event → `TSPCCAR3 · Tram · Event header`**
+- **Models → Add a model to the event → `TSPCCAR3 · Tram · Event header`**
   loads the tram in the level. It takes one of the 12 model slots, like any model, and
   appears in the models list as an *Event header* row (an added tram can be removed
   there while no vehicle uses it).

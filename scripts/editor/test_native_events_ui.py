@@ -19,7 +19,9 @@ from resources.native_traffic import read_groups
 GROUPS = (("COMPCAR14", "COMPCAR12"), ("HEVYCAR33",), (), (), (), ())
 
 
-class NativeEventGuiTests(unittest.TestCase):
+class WindowCase(unittest.TestCase):
+    """The window with two generated events open, and no test of its own."""
+
     @classmethod
     def setUpClass(cls):
         try:
@@ -79,6 +81,8 @@ class NativeEventGuiTests(unittest.TestCase):
         self.window.models.selection_set("0/0", "0/1")
         self.window.swap()
 
+
+class NativeEventGuiTests(WindowCase):
     def test_offline_browsing_locate_and_divergent_thresholds(self):
         window = self.window
         self.assertEqual(window.event, self.a)
@@ -1084,7 +1088,7 @@ class StartTabTests(NativeEventGuiTests):
         self.window.schedule = schedule = self.busy_schedule()
         self.move(None)
         self.assertIs(self.window.schedule, schedule)
-        self.assertEqual(self.tab.draft(), before[6:])
+        self.assertEqual(self.tab.draft(), before[6:11])
 
     def test_a_moved_level_can_leave_its_vehicles_pickups_and_ramps_behind(self):
         from editor import start_tab

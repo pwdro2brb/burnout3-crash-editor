@@ -75,7 +75,8 @@ The event list shows the same information in the **Same start as** column.
 | `+0x050` … `+0x190` | transforms 1–5 (0x50 bytes each, each with its own section at `+0x40`); in every Crash event all five share one point, 5 to 29 units from the car (median 6.4; behind it in 43 events); probably the start slots of other modes |
 | `+0x1E0`, `+0x200` | two 0x20-byte gates (point + a float of 13 to 20, then a direction), count at `+0x3EC` (2 everywhere); the loader sets them up without a model |
 | `+0x220`, `+0x240` | two more gates, count at `+0x3F0` (2 everywhere), set up with the model `finish`; `FUN_0014e8c0` shows them on a race's last lap, so both pairs look like race gates |
-| `+0x260` | room for 12 more entries, count at `+0x3F4` (0 in every event) |
+| `+0x260` | room for 12 more entries, count at `+0x3F4` (0 in every event, and all 12 are zeros) |
+| `+0x3C0` | the last of those 12 places, where the editor writes [a level's own time](native-crash-events.md#a-levels-own-time) |
 | `+0x3E0` | offset of the **pickup list** (always `0x400`); count at `+0x3F8` (11 to 16) |
 | `+0x3E4` | offset of the **ramp list**, right after the pickups; count at `+0x3FC` (0 to 3) |
 | `+0x3E8` | 5 in every event; unknown |
@@ -100,16 +101,41 @@ The event loader (`FUN_0014f050`) reads both lists:
   2 or bit 4 is set. In a normal Crash session of Grand Slam exactly its five pickups
   with bit 1 (boost, three cash, x2) had render data in RAM, and the replay after the
   crash showed the gold x2 sign where the list puts it. Most events have 8 pickups in a
-  normal Crash (boost, three cash, skull, x2, x4, gamebreaker); every pickup floats about
-  1.8 units above the road.
+  normal Crash (boost, three cash, skull, x2, x4, gamebreaker); most pickups float about
+  1.8 units above the road, and 5 % hang 7 to 20 units over it, where a car flies off a
+  ramp or a drop.
 - **Ramps.** The second list is loaded with the model `ramp`. 55 events have one to
-  three; they stand on the road (height 0 above its centre) and face along it,
-  tilted with its slope (−11° to +18°).
+  three, 81 in all. They stand on the road (at most 0.7 units over or under it), tilted with
+  its slope (−11° to +18°); most face along it, and some stand up to 13.2 units beside a lane
+  or up to 42° off its direction. The variant gives a ramp its size, which `FUN_003a1eb0`
+  sets when the level loads:
+
+  | Variant | In the editor | Length × width | Height, left side | Height, right side |
+  | --- | --- | --- | --- | --- |
+  | 0 | Low | 8 × 6 | 1.2 | 1.2 |
+  | 1 | Tall | 12 × 8 | 3.0 | 3.0 |
+  | 2 | High right side | 14 × 5.1 | 1.0 | 3.2 |
+  | 3 | High left side | 14 × 5.1 | 3.2 | 1.0 |
+
+  Only the players' cars look for a ramp, the nearest one within 20 units (`FUN_003a1d10`):
+  the traffic drives through them.
 - **Limits.** The loader's state keeps 20 pickup objects and 5 ramp objects, and both
   lists must fit in the 0x800 bytes of resource 0.
 
 The preview fly-by flies over the pickups: the "route" the camera research saw is this
 list, so the preview follows moved pickups.
+
+**Anywhere, at any height.** Neither list needs a lane. In a hidden PCSX2 (21/12/2026) pickups
+1.8, 5 and 10 units over the road and one beside a lane showed, and ramps of the four kinds in
+the middle of the road, one of them turned 45°, worked. A ramp 0.3 or 0.6 units over the road
+still took the car up. The car drove under one raised 1, 2 or 4 units, but a car that comes
+down on a raised ramp drives on it. A ramp sunk into the road is a smaller ramp. At 52 mph the
+tall ramp took the car about 4 units up.
+
+**Which way X goes.** The game's world is right-handed with Y up: seen from above with Z up, X
+grows to the **left**. A map with X to the right, as the editor drew it up to v1.4.0, is a
+mirror image of the level: a turn to the right in the game is a turn to the left on it. For the
+same reason the row called *right* of a transform points to the driver's left.
 
 The car faces the **at** row: in a recorded Grand Slam run the car moved off the start
 exactly along it (dot product 1.000), and in all 100 events it follows the nearest road
@@ -260,8 +286,10 @@ from any level).
 
 - the car starts as far before the new junction as it started before the old one, on
   the road leading into it (by default the longest one);
-- the pickups and ramps keep their places around the junction, turned with the
-  approach road, and are put back on the nearest road;
+- the pickups keep their places around the junction, turned with the approach road, and their
+  heights over the road. One that hung where only a drop of the old place takes a car goes to
+  the usual 1.8 units, and one that would land far from every road goes to the nearest one;
+- a ramp keeps its place beside its lane, its angle to it and its height over the road;
 - every traffic road the waves use gets the road that plays the same part at the new
   junction: about the same angle to the car's approach (within 35°) and the same side,
   so a queue waiting on the car's right still waits on its right, as far from the

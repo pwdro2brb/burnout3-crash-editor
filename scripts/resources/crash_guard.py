@@ -22,11 +22,9 @@ on a real console, nor in Party Crash.
 """
 from __future__ import annotations
 
-import hashlib
-import struct
-
 from resources.mips import assemble
-from resources.track_transfer import EXECUTABLE, _crc_word, _elf_offset
+from resources.program_patch import apply_changes, code_changes, has_changes
+from resources.track_transfer import EXECUTABLE
 
 RECORDS = 64                  # crashed vehicles the game has records for
 NEWEST = 8                    # of them, the newest ones that are never taken away
@@ -421,58 +419,32 @@ _PLACES = (
 ROOM_SHA256 = "b1a7a381dc5276b92dc40563a1e7dd787c75b9c9abc00fdd1884f779d3c65a54"     # the unused functions' original bytes
 
 
-def guard_code(limit: int = RECORDS, newest: int = NEWEST) -> tuple[bytes, dict]:
-    """(the routine's code, the address of each of its labels). Tests use it with fewer records."""
+def _symbols(limit: int, newest: int) -> dict:
     if not 0 <= newest < limit <= RECORDS:
         raise ValueError("The newest wrecks must be fewer than the records.")
-    return assemble(_ROUTINE, ROOM, {**_SYMBOLS, "LIMIT": limit, "NEWEST": newest})
+    return {**_SYMBOLS, "LIMIT": limit, "NEWEST": newest}
+
+
+def guard_code(limit: int = RECORDS, newest: int = NEWEST) -> tuple[bytes, dict]:
+    """(the routine's code, the address of each of its labels). Tests use it with fewer records."""
+    return assemble(_ROUTINE, ROOM, _symbols(limit, newest))
 
 
 def guard_changes(limit: int = RECORDS, newest: int = NEWEST) -> list:
     """(address, original code or None, new code) of every place the patch writes to."""
-    code, labels = guard_code(limit, newest)
-    if len(code) > ROOM_SIZE:
-        raise ValueError("The routine does not fit the unused functions.")
-    changes = [(ROOM, None, code + bytes(ROOM_SIZE - len(code)))]
-    for address, before, after in _PLACES:
-        changes.append((address, assemble(before, address)[0], assemble(after, address, labels)[0]))
-    return changes
-
-
-def _places(exe: bytes) -> list:
-    """(file offset, original code or None, new code) of every place, in ``exe``."""
-    return [(_elf_offset(exe, address, len(new)), old, new) for address, old, new in guard_changes()]
+    return code_changes(ROOM, ROOM_SIZE, _ROUTINE, _PLACES, _symbols(limit, newest))
 
 
 def has_crash_guard(exe: bytes) -> bool:
     """Whether ``exe`` already has the patch."""
-    try:
-        return all(exe[offset:offset + len(new)] == new for offset, _old, new in _places(exe))
-    except (ValueError, struct.error):      # not the game's executable
-        return False
+    return has_changes(exe, guard_changes())
 
 
 def patch_crash_guard(exe: bytes, *, original_sha256: str | None = None) -> bytes:
     """``exe`` (SLUS_210.50) with the search for a free record led through the routine (unchanged when it
     already is) and its CRC kept. ASSUMPTION A-0006."""
-    if has_crash_guard(exe):
-        return exe
-    places = _places(exe)
-    current = [exe[offset:offset + len(new)] for offset, _old, new in places]
-    room, *rest = current
-    if (hashlib.sha256(room).hexdigest() != (original_sha256 or ROOM_SHA256)
-            or rest != [old for _offset, old, _new in places[1:]]):
-        raise ValueError("The executable is not the USA release the crash guard was made for.")
-    if any(offset % 4 for offset, _old, _new in places):
-        raise ValueError("The crash guard's places are not word-aligned in the executable.")
-    word = _crc_word(exe, GUARD_CRC_WORD)
-    patched, change = bytearray(exe), 0
-    for (offset, _old, new), before in zip(places, current):
-        patched[offset:offset + len(new)] = new
-        for (a,), (b,) in zip(struct.iter_unpack("<I", before), struct.iter_unpack("<I", new)):
-            change ^= a ^ b
-    struct.pack_into("<I", patched, word, struct.unpack_from("<I", exe, word)[0] ^ change)
-    return bytes(patched)
+    return apply_changes(exe, guard_changes(), room_sha256=original_sha256 or ROOM_SHA256, crc_word=GUARD_CRC_WORD,
+                         what="the crash guard")
 
 
 __all__ = ["EXECUTABLE", "GUARD_CRC_WORD", "NEWEST", "RECORDS", "guard_changes", "guard_code", "has_crash_guard",

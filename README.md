@@ -113,11 +113,15 @@ python -B scripts/editor/run_editor.py
    and **Add several** (a queue on the road or a stream of cars that drive in later,
    previewed on the map), or one vehicle's model, colour and position/time. Any traffic
    model can be chosen; one the event does not load
-   yet is added to it. In **Models and goals**, replace or add models, or change the goals
-   (at most $999,999 each: the game's medal text has room for 10 characters; an
-   experimental mode makes room for goals up to $9,999,999) and the
-   Crashbreaker count. In **Start and pickups**, move the car's start along a road, and
-   place, add, remove or change the bonus pickups (boost, cash, x2, x4…) and the ramps;
+   yet is added to it. In **Models**, replace or add models. In **Goals, car and time**, change
+   the goals (at most $999,999 each: the game's medal text has room for 10 characters; an
+   experimental mode makes room for goals up to $9,999,999), the Crashbreaker count,
+   [the car the World Tour gives](docs/native-crash-events.md#the-world-tours-car) (or,
+   as an experiment, let the player pick it) and, also as an experiment,
+   [how long the level lasts](docs/native-crash-events.md#a-levels-own-time).
+   In **Start and pickups**, move the car's start along a road, and place, add, remove or
+   change the bonus pickups (boost, cash, x2, x4…) and the ramps, on a lane or anywhere, at
+   any height;
    pickups shown in grey only appear in other Crash modes. **Move level** puts the whole
    level (start, pickups, ramps, traffic and the intro and score cameras) at another
    junction of the track, including junctions no level uses (click a ring on the map), or

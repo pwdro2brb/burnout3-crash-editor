@@ -7,7 +7,7 @@ import struct
 import tempfile
 
 from editor.catalog import encode_identifier
-from resources import camera_paths as cam, track_transfer as tt
+from resources import camera_paths as cam, crash_timer as ct, tour_car as tc, track_transfer as tt
 from resources.crash_events import (
     CrashEvent, CRASHBREAKER_OFFSET, STAGE_KEYS, STAGE_STRIDE, THRESHOLDS_OFFSET, bgd_path, stagehed_path,
 )
@@ -32,7 +32,7 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
                     expected_orders=None, crashbreaker_wrecks=None, waves=None, expected_waves=None,
                     model_swaps=None, model_additions=None, start_grid=None, start_grid_from=None,
                     expected_start_grid=None, camera_moves=(), camera_rail=None, camera_points=None, level=None,
-                    transfer=None, big_goals=False, crash_guard=False, current=None):
+                    transfer=None, big_goals=False, crash_guard=False, tour_car=None, times=None, current=None):
     """Return relative path -> (source, replacement). Omitted fields retain each original value.
 
     ``waves`` is a WaveSchedule from resources.traffic_waves; ``expected_waves``
@@ -44,8 +44,8 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
 
     ``start_grid`` (resources.start_grid.StartGrid) replaces the start, pickups and
     ramps; ``start_grid_from`` (an event of the same track) first copies that
-    event's whole resource 0, as the play test did; ``expected_start_grid``
-    guards against a track file that changed since it was read.
+    event's whole resource 0, as the play test did, except for the level's own times;
+    ``expected_start_grid`` guards against a track file that changed since it was read.
 
     ``camera_rail`` is the camera rail of "Move the whole level" (resources/relocate.py): the
     level's intro camera (DATA/INTRO.KFS) and score camera (DATA/AFTER.KFS, found by ``level``,
@@ -70,6 +70,14 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
     ``crash_guard`` also patches the executable so that the game goes on when more than 64
     vehicles crash (experimental, resources/crash_guard.py, ASSUMPTION A-0006, confirmed by a
     play test). It is the same patch for every level, and it can be the only change.
+
+    ``tour_car`` ((category, model), resources/tour_car.py) is the car the World Tour gives the
+    player on this level. Without a model the player picks it: the executable then gets the patch
+    that opens the car screen (experimental, ASSUMPTION A-0008).
+
+    ``times`` (whole seconds to hit something and after the crash, resources/crash_timer.py) are the
+    level's own. Other times than the game's need the executable's patch that reads them
+    (experimental, ASSUMPTION A-0007).
 
     ``current`` chains several events into one export: a dict of relative path ->
     bytes already edited by earlier calls. This call starts from those bytes,
@@ -115,9 +123,14 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
         source_size, source = struct.unpack_from("<2I", original_track, start_grid_from.bgd_stage_offset + 0x3BC)
         if size != source_size or target + size > len(edited_track) or source + size > len(original_track):
             raise ValueError("The two start grids have different sizes.")
-        edited_track = edited_track[:target] + original_track[source:source + size] + edited_track[target + size:]
+        copied = bytearray(original_track[source:source + size])
+        own_times = slice(ct.TIMES, ct.TIMES + ct.TIMES_SIZE)
+        copied[own_times] = edited_track[target:target + size][own_times]
+        edited_track = edited_track[:target] + bytes(copied) + edited_track[target + size:]
     if start_grid is not None:
         edited_track = write_grid(edited_track, event.bgd_stage_offset, start_grid)
+    if times is not None:
+        edited_track = ct.write_times(edited_track, event.bgd_stage_offset, times)
     fields = []
     if thresholds is not None:
         if event.thresholds != event.bgd_thresholds:
@@ -141,6 +154,11 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
         if type(crashbreaker_wrecks) is not int or not 6 <= crashbreaker_wrecks <= 15:
             raise ValueError("Use between 6 and 15 wrecks for the Crashbreaker.")
         fields.append((CRASHBREAKER_OFFSET, struct.pack("<I", crashbreaker_wrecks)))
+    if tour_car is not None:
+        here, there = event.stage_offset + tc.CAR, event.bgd_stage_offset + tc.CAR
+        if stage[here:here + tc.CAR_SIZE] != track[there:there + tc.CAR_SIZE]:
+            raise ValueError("The two tables of this event name different World Tour cars.")
+        fields.append((tc.CAR, tc.car_bytes(tour_car)))
     edited_stage = stage
     for offset, raw in fields:
         stage_pos = event.stage_offset + offset
@@ -162,28 +180,36 @@ def prepare_changes(root: Path, event: CrashEvent, orders, thresholds=None, *,
         except ValueError as exc:
             raise ValueError(f"{event.title.strip()}: {exc}") from exc
     executable = None
-    wide = thresholds is not None and needs_wide_text(thresholds)
-    if wide or crash_guard:
+    program = []         # (what needs it, the patch of the game's program)
+    if thresholds is not None and needs_wide_text(thresholds):
+        # ASSUMPTION A-0005 (goal_text.py): the briefing then shows goals of seven digits right.
+        program.append((f"goals above {MAX_GOAL:,}", patch_goal_text))
+    if crash_guard:
+        # ASSUMPTION A-0006 (crash_guard.py): the game then goes on past 64 crashed vehicles.
+        program.append(("more than 64 crashed vehicles", patch_crash_guard))
+    if times is not None and tuple(times) != ct.GAME_TIMES:
+        # ASSUMPTION A-0007 (crash_timer.py): the level then lasts as long as its own times say.
+        program.append(("a level's own times", ct.patch_crash_timer))
+    if tour_car is not None and tc.opens_garage(tour_car):
+        # ASSUMPTION A-0008 (tour_car.py): the World Tour then asks for the car before the level.
+        program.append(("a World Tour car the player picks", tc.patch_tour_car))
+    if program:
         try:
             original_executable = (Path(root) / tt.EXECUTABLE).read_bytes()
         except OSError as exc:
-            reasons = [f"goals above {MAX_GOAL:,}"] * wide + ["more than 64 crashed vehicles"] * bool(crash_guard)
-            raise ValueError(f"{' and '.join(reasons).capitalize()} also change the game's executable, and this "
+            reasons = " and ".join(reason for reason, _patch in program)
+            raise ValueError(f"{reasons[0].upper()}{reasons[1:]} also change the game's executable, and this "
                              f"folder has no {tt.EXECUTABLE}.") from exc
         executable = (current or {}).get(tt.EXECUTABLE) or original_executable
-        if wide:
-            # ASSUMPTION A-0005 (goal_text.py): the briefing then shows goals of seven digits right.
-            executable = patch_goal_text(executable)
-        if crash_guard:
-            # ASSUMPTION A-0006 (crash_guard.py): the game then goes on past 64 crashed vehicles.
-            executable = patch_crash_guard(executable)
+        for _reason, patch in program:
+            executable = patch(executable)
     camera_originals = {rel: (Path(root) / rel).read_bytes() for rel in cameras}
     cameras_moved = any(data != (current or {}).get(rel, camera_originals[rel]) for rel, data in cameras.items())
-    guarded = crash_guard and executable != original_executable
-    if stage == edited_stage and track == edited_track and not cameras_moved and transfer is None and not guarded:
-        raise ValueError("Change a model, a goal, the Crashbreaker count, a traffic wave or the start and "
-                         "pickups before exporting." + (" The game's program already lets more than 64 vehicles crash."
-                                                        if crash_guard else ""))
+    patched = executable is not None and executable != original_executable
+    if stage == edited_stage and track == edited_track and not cameras_moved and transfer is None and not patched:
+        raise ValueError("Change a model, a goal, the Crashbreaker count, the World Tour car, the time, a traffic wave "
+                         "or the start and pickups before exporting."
+                         + (" The game's program already lets more than 64 vehicles crash." if crash_guard else ""))
     if current is not None:
         current[stage_rel], current[track_rel] = edited_stage, edited_track
         current.update(cameras)
@@ -239,7 +265,7 @@ def export_resources(root: Path, parent: Path, event, changes) -> Path:
     allowed = {stagehed_path(root).relative_to(root).as_posix()}
     allowed |= {bgd_path(root, item.track).relative_to(root).as_posix() for item in events}
     allowed |= {cam.INTRO, cam.AFTER}   # the level's cameras, when "Move the whole level" moved them
-    # The slot's pair and the track lookup, when a level moved to another track; the goals' text room.
+    # The slot's pair and the track lookup, when a level moved to another track; the program's other patches.
     allowed |= {tt.PRGDATA, tt.EXECUTABLE}
     if not changes or not all(rel in allowed or re.fullmatch(r"TRACKS/(US|EU|AS)/[CMP][0-9]+_V[0-9]+/GAMEDATA\.BGD", rel)
                               for rel in changes):

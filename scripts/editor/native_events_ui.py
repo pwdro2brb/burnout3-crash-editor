@@ -16,8 +16,9 @@ from editor.app_paths import home
 from editor.catalog import traffic_catalog
 from editor.camera_tools import OWN, drawn_cameras
 from editor.map_view import across
+from editor.rules_tab import CarAndTime, parse_times, time_texts
 from editor.start_tab import StartTab, draw_starts
-from resources import iso_folder, level_patch, track_transfer as tt
+from resources import crash_timer as ct, iso_folder, level_patch, tour_car as tc, track_transfer as tt
 from resources.crash_events import bgd_path, load_crash_events
 from resources.crash_guard import EXECUTABLE, has_crash_guard
 from resources.event_places import level_numbers, places, start_transform
@@ -164,6 +165,7 @@ class NativeEventsWindow(tk.Toplevel):
         self.tabs = tabs
         self.build_waves_tab(tabs)
         self.build_models_tab(tabs)
+        self.build_rules_tab(tabs)
         self.start_tab = StartTab(self, tabs)
         maps = ttk.Frame(tabs, style="Card.TFrame", padding=10)
         tabs.add(maps, text="Track paths")
@@ -191,13 +193,13 @@ class NativeEventsWindow(tk.Toplevel):
         if (local / "DATA" / "STAGEHED.BIN").is_file():
             self.after_idle(lambda: self.open_game(local))
 
-    # --- models and goals tab ---------------------------------------------------
+    # --- models tab ---------------------------------------------------------------
 
     def build_models_tab(self, tabs):
         edit = ttk.Frame(tabs, style="Card.TFrame", padding=12)
         edit.columnconfigure(0, weight=1)
         edit.rowconfigure(1, weight=1)
-        tabs.add(edit, text="Models and goals")
+        tabs.add(edit, text="Models")
         self.models_page = edit
         ttk.Label(edit, style="CardMuted.TLabel", wraplength=760, justify="left",
                   text="The game loads these traffic models for the event (12 at most). Replace one with a "
@@ -237,7 +239,16 @@ class NativeEventsWindow(tk.Toplevel):
         self.addition.pack(side="left", padx=6)
         ttk.Button(add_row, text="+ Add model", command=self.add_model).pack(side="left")
         ttk.Button(add_row, text="Remove added model", command=self.remove_added_model).pack(side="right")
-        limits = theme.card(edit, padding=12, row=5, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+
+    # --- goals, car and time tab ----------------------------------------------------
+
+    def build_rules_tab(self, tabs):
+        self.rules_page = theme.ScrollArea(tabs)
+        tabs.add(self.rules_page, text="Goals, car and time")
+        page = self.rules_page.inner
+        page.configure(padding=12)
+        page.columnconfigure(0, weight=1)
+        limits = theme.card(page, padding=12, row=0, column=0, sticky="ew")
         ttk.Label(limits, text="Goals and Crashbreaker", style="Section.TLabel").grid(
             row=0, column=0, columnspan=4, sticky="w", pady=(0, 6))
         self.fields = []
@@ -252,15 +263,21 @@ class NativeEventsWindow(tk.Toplevel):
             row=1, column=3, sticky="w")
         self.crash_count = ttk.Entry(limits, width=5, state="disabled")
         self.crash_count.grid(row=2, column=3, sticky="w")
-        self.limit_note = tk.StringVar()
-        ttk.Label(limits, textvariable=self.limit_note, style="CardMuted.TLabel", wraplength=700).grid(
-            row=3, column=0, columnspan=4, sticky="w", pady=(6, 0))
-        self.crash_note = tk.StringVar()
-        ttk.Label(limits, textvariable=self.crash_note, style="Warning.TLabel", wraplength=700).grid(
-            row=4, column=0, columnspan=4, sticky="w")
-        self.goal_note = tk.StringVar()
-        ttk.Label(limits, textvariable=self.goal_note, style="Warning.TLabel", wraplength=700).grid(
-            row=5, column=0, columnspan=4, sticky="w")
+        notes = []
+
+        def note(row, style):
+            """The variable of a note that takes no room while it is empty."""
+            text = tk.StringVar()
+            label = ttk.Label(limits, textvariable=text, style=style, wraplength=700, justify="left")
+            label.grid(row=row, column=0, columnspan=4, sticky="w", pady=(6, 0))
+            label.grid_remove()
+            text.trace_add("write", lambda *_: (label.grid if text.get() else label.grid_remove)())
+            notes.append(label)
+            return text
+
+        self.limit_note = note(3, "CardMuted.TLabel")
+        self.crash_note = note(4, "Warning.TLabel")
+        self.goal_note = note(5, "Warning.TLabel")
         self.big_goals = tk.BooleanVar(value=False)   # off every time the window opens
         ttk.Checkbutton(limits, text=f"Experimental: allow goals above ${MAX_GOAL:,}", variable=self.big_goals,
                         style="Card.TCheckbutton", command=self.big_goals_toggled).grid(
@@ -270,6 +287,16 @@ class NativeEventsWindow(tk.Toplevel):
                                             font=(theme.FAMILY, 14, "bold"))
         self.big_goal_banner.grid(row=7, column=0, columnspan=4, sticky="ew", pady=(8, 0))
         self.big_goal_banner.grid_remove()
+        self.car_time = CarAndTime(page, 1)
+
+        def wrap(event):
+            width = max(300, event.width - 60)
+            for label in notes:
+                label.configure(wraplength=width)
+            self.big_goal_banner.configure(wraplength=width - 30)
+            self.car_time.wrap(width)
+        page.bind("<Configure>", wrap, add="+")
+        self.rules_page.bind_wheel()
 
     def big_goals_toggled(self):
         """The experimental mode for goals above MAX_GOAL asks first, with a very large warning."""
@@ -816,7 +843,7 @@ class NativeEventsWindow(tk.Toplevel):
         if reason:
             self.status.set(f"{model} is not loaded by this event. {reason}")
             messagebox.showinfo("Model not loaded", f"{model} ({self.labels.get(model)}) is not loaded by this "
-                                f"event.\n\n{reason}\n\nYou can replace a model in Models and goals.", parent=self)
+                                f"event.\n\n{reason}\n\nYou can replace a model in the page Models.", parent=self)
             return False
         room = budget(self.orders, self._trams())
         if not messagebox.askyesno("Add a model to the event",
@@ -2090,9 +2117,7 @@ class NativeEventsWindow(tk.Toplevel):
             self.progress_state = (stage, done, total)
 
         def done(result):
-            lines = "\n".join(f"{item['level']}. {item['title']}"
-                              + (f" ({mark})" if (mark := level_patch.moved_mark(item)) else "")
-                              for item in result["levels"])
+            lines = "\n".join(level_patch.level_line(item) for item in result["levels"])
             if level_patch.SHARED_GUARD in result["program"]:
                 lines = f"{lines}\n{level_patch.GUARD_LINE}".strip()
             self.status.set(f"Verified copy at {dest}")
@@ -2114,17 +2139,21 @@ class NativeEventsWindow(tk.Toplevel):
                 guarded = has_crash_guard((folder / EXECUTABLE).read_bytes())
             except OSError:
                 guarded = False
-            return events, found, tt.transfer_targets(folder), tt.variant_names(folder), guarded
+            try:
+                cars = tc.read_names((folder / level_patch.GLOBALUS).read_bytes())
+            except OSError:
+                cars = {}
+            return events, found, tt.transfer_targets(folder), tt.variant_names(folder), guarded, cars
 
         def loaded(result):
-            events, found, targets, names, guarded = result
+            events, found, targets, names, guarded, cars = result
             if not self.can_discard():
                 self.status.set("The current folder and edits were kept.")
                 return
             self.game = folder
             self.event = self.track = None
             self._roads_cache = {}
-            self.targets, self.track_names = targets, names
+            self.targets, self.track_names, self.car_time.names = targets, names, cars
             self.set_crash_guard(guarded, fixed=guarded)     # a disc that has the patch keeps it in every export
             self.events.clear()
             if self.query.get():
@@ -2140,8 +2169,8 @@ class NativeEventsWindow(tk.Toplevel):
             if key not in self.events:
                 key = next((e.key for e in events if e.title == "Grand Slam"), events[0].key)
             self.source.set(f"{len(events)} Crash events · {folder.name}")
-            self.status.set("Pick an event. Traffic waves: when and where traffic appears. "
-                            "Models and goals: replace or add models, change goals.")
+            self.status.set("Pick an event. Traffic waves: when and where traffic appears. Models: which vehicles. "
+                            "Goals, car and time: the rules.")
             self.filter_events(key)
         self.run("Reading the Crash catalogue…", lambda: read(folder), loaded)
 
@@ -2232,7 +2261,7 @@ class NativeEventsWindow(tk.Toplevel):
 
     def get_draft(self):
         return (self.orders, tuple(entry.get() for entry in self.fields), self.crash_count.get(), self.schedule,
-                self.swaps, self.additions, *self.start_tab.draft())
+                self.swaps, self.additions, *self.start_tab.draft(), *self.car_time.draft())
 
     def remember_draft(self):
         if self.event:
@@ -2251,6 +2280,7 @@ class NativeEventsWindow(tk.Toplevel):
         self.track_draft = None
         self.start = None
         self.start_tab.clear()
+        self.car_time.clear()
         self.map_view = None
         self.picking_lane = False
         self.lane_choices = {}
@@ -2303,12 +2333,21 @@ class NativeEventsWindow(tk.Toplevel):
             grid = read_grid(data, event.bgd_stage_offset)
         except (ValueError, struct.error):
             grid = None
+        try:
+            car = tc.read_car(data, event.bgd_stage_offset)
+        except (ValueError, struct.error):
+            car = None
+        try:
+            times = ct.read_times(data, event.bgd_stage_offset)
+        except (ValueError, struct.error):
+            times = ct.GAME_TIMES
         wrecks = event.crashbreaker_wrecks
         self.initial = (orders, tuple(format(n, ".9g") for n in event.thresholds),
-                        str(wrecks) if wrecks is not None else "", waves, (), (), grid, None, None, None, None)
+                        str(wrecks) if wrecks is not None else "", waves, (), (), grid, None, None, None, None,
+                        car, time_texts(times))
         self.initials[event.key] = (event, self.initial)
         (self.orders, fields, count, self.schedule, self.swaps, self.additions,
-         draft_grid, grid_from, moved, cameras, cleared) = self.drafts.get(event.key, self.initial)
+         draft_grid, grid_from, moved, cameras, cleared, *rules) = self.drafts.get(event.key, self.initial)
         if moved is not None and moved.track:
             # The level was moved to another track: edit it there (show_level_on).
             try:
@@ -2318,6 +2357,7 @@ class NativeEventsWindow(tk.Toplevel):
             except (OSError, ValueError) as exc:
                 self.status.set(f"The level cannot be shown on {moved.track}: {exc}")
         self.start_tab.load(self.event, self.track_bytes, grid, draft_grid, grid_from, moved, cameras, cleared)
+        self.car_time.load(car, *rules)
         try:
             self._rebuild_draft()
         except ValueError as exc:
@@ -2329,7 +2369,7 @@ class NativeEventsWindow(tk.Toplevel):
             entry.configure(state="normal")
             entry.insert(0, value)
             entry.configure(state="normal" if aligned else "readonly")
-        self.limit_note.set("Type the goals in whole dollars." if aligned else
+        self.limit_note.set("" if aligned else
                             "The track and catalogue goals differ. The original values will be kept.")
         self.goals_changed()
         supported = wrecks is not None and 6 <= wrecks <= 15 and wrecks == event.bgd_crashbreaker_wrecks
@@ -2400,7 +2440,8 @@ class NativeEventsWindow(tk.Toplevel):
 
     def _export_plan(self, event, draft, initial, track_draft=None):
         """(orders, goals, prepare_changes options) for one event's draft, or None if unchanged."""
-        orders, fields, count, schedule, swaps, additions, grid, grid_from, moved, cameras, _cleared = draft
+        (orders, fields, count, schedule, swaps, additions, grid, grid_from, moved, cameras, _cleared,
+         car, times) = draft
         title = event.title.strip()
         try:
             goals = tuple(map(int, fields)) if fields != initial[1] else None
@@ -2414,6 +2455,14 @@ class NativeEventsWindow(tk.Toplevel):
                 pass
             if wrecks is None or not 6 <= wrecks <= 15:
                 raise ValueError(f"{title}: use a whole number from 6 to 15 for the Crashbreaker.")
+        rules = {}
+        if car != initial[-2]:
+            rules["tour_car"] = car
+        if times != initial[-1]:
+            try:
+                rules["times"] = parse_times(times)
+            except ValueError as exc:
+                raise ValueError(f"{title}, page Goals, car and time: {exc}") from exc
         base = initial[3]
         if base is not None and (swaps or additions) and not (moved is not None and moved.track):
             if track_draft is None:
@@ -2427,9 +2476,10 @@ class NativeEventsWindow(tk.Toplevel):
         grid_changed = grid is not None and (grid != initial[6] or grid_from is not None)
         drawn = drawn_cameras(cameras, grid, moved, initial[6])
         if (goals is None and wrecks is None and orders == initial[0] and waves is None
-                and not swaps and not additions and not grid_changed and moved is None and drawn is None):
+                and not swaps and not additions and not grid_changed and moved is None and drawn is None
+                and not rules):
             return None
-        options = {"expected_orders": initial[0], "crashbreaker_wrecks": wrecks}
+        options = {"expected_orders": initial[0], "crashbreaker_wrecks": wrecks, **rules}
         if goals is not None and max(goals) > MAX_GOAL and self.big_goals.get():
             options["big_goals"] = True
         if waves is not None:
@@ -2493,8 +2543,8 @@ class NativeEventsWindow(tk.Toplevel):
                 return
         guard = self.crash_guard.get()
         if not jobs and not guard:
-            self.status.set("Change a model, a goal, the Crashbreaker wrecks, a traffic wave, the start, the "
-                            "pickups or a camera first.")
+            self.status.set("Change a model, a goal, the Crashbreaker wrecks, the World Tour car, the time, a traffic "
+                            "wave, the start, the pickups or a camera first.")
             return
         alone = not jobs        # the patch for more than 64 crashed vehicles can be the only change of an ISO
         if alone:
@@ -2736,7 +2786,7 @@ def paste_wave(schedule, clip, track):
             return name
         same = [m for m in loaded["vehicles"] if vehicle_type_for(schedule, m) == kind]
         if not same:
-            raise ValueError(f"This event loads no model of the type of {name}; add one in Models and goals.")
+            raise ValueError(f"This event loads no model of the type of {name}; add one in the page Models.")
         replaced.add(name)
         return same[0]
 

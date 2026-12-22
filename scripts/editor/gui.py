@@ -510,8 +510,7 @@ class EditorApp:
         ttk.Label(catalog, wraplength=520, style='CardMuted.TLabel',
                   text='The live editor can only create models this event already loaded (up to 12). '
                        'To use a model from another event, replace one in Waves & models (disc) → '
-                       'Models and goals, then play the edited ISO.').grid(row=0, column=0, columnspan=2,
-                                                                            sticky='w', pady=(0, 8))
+                       'Models, then play the edited ISO.').grid(row=0, column=0, columnspan=2, sticky='w', pady=(0, 8))
         self.catalog_table = ttk.Treeview(catalog,
             columns=('model', 'type', 'availability'), show='headings', selectmode='none', height=15)
         for key, title, width in [('model', 'Model', 150), ('type', 'Category', 105),
