@@ -205,10 +205,10 @@ Click the **Start and pickups** tab (black circle).
     **normal**, **A** and **B** are the modes a pickup appears in: tick all three to have it
     in every mode. **Apply** saves the changes.
   - **Height over road** raises or lowers the item, in the game's units; click **Apply**. Most
-    pickups are 1.8 over the road: a car catches a higher one only in a jump. A ramp more than
-    about half a unit over the road lets the cars drive under it, and one a little below the
-    road is a smaller ramp. The height counts from the nearest road, and the ground beside a
-    road can be higher or lower than it: check those items in the game.
+    pickups are 1.8 over the road: a car catches a higher one only in a jump. The cars drive
+    under a ramp raised 1 unit or more, and one a little below the road is a smaller ramp. The
+    height counts from the nearest road, and the ground beside a road can be higher or lower
+    than it: check those items in the game.
   - **↶ 15°** and **15° ↷** turn the selected ramp.
   - **Place them anywhere, not only on a lane**: tick it, and **Place on map**, **+ Pickup**
     and **+ Ramp** leave the item exactly where you click, such as the middle of the road; a

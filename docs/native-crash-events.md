@@ -140,7 +140,8 @@ ASSUMPTION A-0007. Seen in a hidden PCSX2 (21/12/2026): a level with 12 seconds 
 ended after 12.0, levels with 6, 40 and 120 seconds after the crash ended when they were over,
 Retry and the replay worked, and a level without its own times kept the 30 and 15. A test ISO the
 editor built did the same from the disc: 60.0 seconds after the crash in a level with 60 (62.0 in
-Team Crush), 40.0 in a moved level with 40. Not tried on a console. More time lets more vehicles crash, and the game freezes past 64 of them without
+Team Crush), 40.0 in a moved level with 40. Not tried on a console. More time lets more vehicles
+crash, and the game freezes past 64 of them without
 [its patch](high-density-experiments.md#the-patch-for-more-than-64-crashed-vehicles).
 `scripts/resources/crash_timer.py` has the details.
 
